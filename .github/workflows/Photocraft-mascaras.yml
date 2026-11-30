@@ -1,0 +1,229 @@
+name: PhotoCraft Windows - Mascaras de luminosidad
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/photocraft-mascaras.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-portable:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - name: Obtener el codigo base de PhotoCraft
+        uses: actions/checkout@v4
+        with:
+          repository: storytold/photocraft
+          ref: d06a8fca82bc772dbd4184892e23e177d4fbfe15
+          persist-credentials: false
+
+      - name: Incorporar las mascaras de luminosidad
+        shell: pwsh
+        run: |
+          $patch = @'
+          diff --git a/crates/engine-core/src/cmd/channel_cmds.rs b/crates/engine-core/src/cmd/channel_cmds.rs
+          index 0c7619d..79727c3 100644
+          --- a/crates/engine-core/src/cmd/channel_cmds.rs
+          +++ b/crates/engine-core/src/cmd/channel_cmds.rs
+          @@ -114,6 +114,7 @@ mod manage;
+           mod planes;
+           mod refs;
+           mod selection;
+          +mod tonal_mask;
+           mod spot;
+           mod targeting;
+           mod tone_target;
+          @@ -155,6 +156,15 @@ pub(crate) use view::{fix_view, restore_view_after_undo};
+           
+           pub fn specs() -> Vec<CommandSpec> {
+               vec![
+          +        spec!(
+          +            "layer.layerMask.fromLuminosity",
+          +            "Luminosity Mask",
+          +            ["Layer", "Layer Mask"],
+          +            None,
+          +            r##"{"layer":id?,"range":"highlights|lights|lightMidtones|midtones|darkMidtones|shadows|deepShadows","replace":bool=false}"##,
+          +            has_doc,
+          +            tonal_mask::apply
+          +        ),
+                   spec!(
+                       "select.saveSelection",
+                       "Save Selection…",
+          diff --git a/crates/engine-core/src/cmd/channel_cmds/tests.rs b/crates/engine-core/src/cmd/channel_cmds/tests.rs
+          index 1966651..4fa9895 100644
+          --- a/crates/engine-core/src/cmd/channel_cmds/tests.rs
+          +++ b/crates/engine-core/src/cmd/channel_cmds/tests.rs
+          @@ -693,3 +693,32 @@ fn merge_channels_waits_for_three_grayscale_documents() {
+               s.execute("channel.merge", json!({"mode": "lab"})).unwrap();
+               assert_eq!(s.documents().len(), 2, "the three of one size merged; the other is left");
+           }
+          +
+          +#[test]
+          +fn from_luminosity_preserves_existing_mask_and_undoes_in_one_step() {
+          +    let mut s = session_depth(16);
+          +    s.edit("Three tonal patches", |doc, _| {
+          +        let pixels = doc.layers[0].surface_mut().unwrap();
+          +        for (x, value) in [(0, 0.05), (10, 0.5), (20, 0.95), (30, 0.95)] {
+          +            pixels.fill_rect(Rect::from_xywh(x, 0, 10, 20), &[value, value, value, 1.0]);
+          +        }
+          +        Ok(())
+          +    })
+          +    .unwrap();
+          +    s.execute("layer.newAdjustmentLayer.curves", json!({})).unwrap();
+          +    let id = s.active().unwrap().active_layer.unwrap();
+          +    rect(&mut s, 0, 0, 30, 20, "replace");
+          +    s.execute("layer.layerMask.revealSelection", json!({})).unwrap();
+          +    let previous = doc(&s).layer(id).unwrap().mask.clone();
+          +    s.execute("layer.layerMask.fromLuminosity", json!({"range":"highlights"})).unwrap();
+          +    let mask = doc(&s).layer(id).unwrap().mask.as_ref().unwrap();
+          +    assert!(mask.value(25, 5) > mask.value(15, 5));
+          +    assert_eq!(mask.value(35, 5), 0.0);
+          +    assert!(s.undo());
+          +    assert!(doc(&s).layer(id).unwrap().mask == previous);
+          +
+          +    s.execute("layer.layerMask.fromLuminosity", json!({"range":"midtones","replace":true})).unwrap();
+          +    let mask = doc(&s).layer(id).unwrap().mask.as_ref().unwrap();
+          +    assert!(mask.value(15, 5) > mask.value(25, 5));
+          +    assert!(mask.value(15, 5) > mask.value(5, 5));
+          +}
+          diff --git a/crates/engine-core/src/cmd/channel_cmds/tonal_mask.rs b/crates/engine-core/src/cmd/channel_cmds/tonal_mask.rs
+          new file mode 100644
+          index 0000000..99877c6
+          --- /dev/null
+          +++ b/crates/engine-core/src/cmd/channel_cmds/tonal_mask.rs
+          @@ -0,0 +1,52 @@
+          +use photocraft_doc::LayerMask;
+          +
+          +use super::planes::{channel_format, plane_surface, read_plane};
+          +use super::refs::{ChanRef, bad, gray_plane};
+          +use super::{EngineError, LayerContent, Result, Session, Value, json};
+          +
+          +const COMMAND: &str = "layer.layerMask.fromLuminosity";
+          +
+          +/// Map the composite's grayscale values to the chosen range without changing the selection.
+          +pub(super) fn apply(s: &mut Session, params: &Value) -> Result<Value> {
+          +    let range = match params.get("range").and_then(Value::as_str) {
+          +        Some("highlights") => (150, 220, 255, 255),
+          +        Some("lights") => (85, 195, 255, 255),
+          +        Some("lightMidtones") => (95, 168, 168, 241),
+          +        Some("midtones") => (48, 128, 128, 208),
+          +        Some("darkMidtones") => (14, 87, 87, 160),
+          +        Some("shadows") => (0, 0, 60, 170),
+          +        Some("deepShadows") => (0, 0, 35, 105),
+          +        _ => return Err(bad(COMMAND, "choose one of the seven tonal ranges")),
+          +    };
+          +    let replace = match params.get("replace") {
+          +        None => false,
+          +        Some(value) => value.as_bool().ok_or_else(|| bad(COMMAND, "replace must be a boolean"))?,
+          +    };
+          +    let id = crate::cmd::layer_params::layer_param(s, params)?;
+          +    let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
+          +    let layer = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
+          +    let mut mask = layer.mask.clone().filter(|_| !replace).unwrap_or_else(LayerMask::reveal_all);
+          +    let area = doc.bounds();
+          +    let format = channel_format(doc);
+          +    // An adjustment must not change the luminance that determines its own mask.
+          +    let mut source = doc.as_ref().clone();
+          +    if matches!(layer.content, LayerContent::Adjustment(_)) {
+          +        source.layer_mut(id).ok_or(EngineError::NoLayer(id))?.visible = false;
+          +    }
+          +    let mut values = gray_plane(&source, None, None, ChanRef::Composite)?;
+          +    let previous = read_plane(&mask.surface, area);
+          +    let (low, rise, fall, high) = range;
+          +    for (value, old) in values.iter_mut().zip(previous) {
+          +        let tone = *value * 255.0;
+          +        let up = if low == rise { 1.0 } else { smooth((tone - low as f32) / (rise - low) as f32) };
+          +        let down = if fall == high { 1.0 } else { smooth((high as f32 - tone) / (high - fall) as f32) };
+          +        *value = old * up * down;
+          +    }
+          +    mask.surface = plane_surface(&values, area, format);
+          +    crate::cmd::ops::set_mask(s, &json!({"layer": id.0}), "Luminosity Mask", Some(mask))
+          +}
+          +
+          +fn smooth(value: f32) -> f32 {
+          +    let value = value.clamp(0.0, 1.0);
+          +    value * value * (3.0 - 2.0 * value)
+          +}
+          diff --git a/crates/ui-egui/src/panels/properties.rs b/crates/ui-egui/src/panels/properties.rs
+          index e49b066..c0436e7 100644
+          --- a/crates/ui-egui/src/panels/properties.rs
+          +++ b/crates/ui-egui/src/panels/properties.rs
+          @@ -147,6 +147,7 @@ fn adjustment_controls(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: LayerId,
+               }
+               ui.add_space(6.0);
+               crate::adjust_editors::layer_editor(app, ui, id, adj);
+          +    luminosity_mask_menu(app, ui, id);
+               ui.add_space(6.0);
+               if let Some((_, visible)) = layer(app)
+                   && let Some(&on) = Switch::new(Bind::given(visible)).label(tl!("Adjustment visible")).show(ui).events.committed()
+          @@ -162,6 +163,36 @@ fn adjustment_controls(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: LayerId,
+               }
+           }
+           
+          +fn luminosity_mask_menu(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: LayerId) {
+          +    fn choose_range(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: LayerId, replace: bool) {
+          +        for (range, label) in [
+          +            ("highlights", tl!("Highlights")),
+          +            ("lights", tl!("Lights")),
+          +            ("lightMidtones", tl!("Light Midtones")),
+          +            ("midtones", tl!("Midtones")),
+          +            ("darkMidtones", tl!("Dark Midtones")),
+          +            ("shadows", tl!("Shadows")),
+          +            ("deepShadows", tl!("Deep Shadows")),
+          +        ] {
+          +            if clicked(&Button::new(label).show(ui)) {
+          +                if app.run("layer.layerMask.fromLuminosity", json!({"layer": id.0, "range": range, "replace": replace})).is_ok() {
+          +                    let _ = app.run("channel.target.composite", json!({}));
+          +                }
+          +                ui.close();
+          +            }
+          +        }
+          +    }
+          +
+          +    let has_mask = app.session.active().and_then(|state| state.doc.layer(id)).is_some_and(|layer| layer.mask.is_some());
+          +    ui.menu_button(tl!("Luminosity Mask"), |ui| {
+          +        if has_mask {
+          +            ui.menu_button(tl!("Replace existing mask"), |ui| choose_range(app, ui, id, true));
+          +            ui.separator();
+          +        }
+          +        choose_range(app, ui, id, false);
+          +    });
+          +}
+          +
+           #[cfg(test)]
+           mod tests {
+               use egui_kittest::Harness;
+          '@
+          $path = Join-Path $env:RUNNER_TEMP 'photocraft-luminosity.patch'
+          $patch = $patch.Replace("`r`n", "`n")
+          [System.IO.File]::WriteAllText($path, $patch + "`n", [System.Text.UTF8Encoding]::new($false))
+          git apply --check $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git apply $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compilar y preparar la version portatil
+        shell: pwsh
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+          PHOTOCRAFT_REQUIRE_WINRES: '1'
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked -p photocraft --target x86_64-pc-windows-msvc --features heif
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path portable | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/photocraft.exe portable/
+          Copy-Item packaging/windows/portable.txt,LICENSE-MIT,LICENSE-APACHE,NOTICE,ATTRIBUTION.md portable/
+          if (!(Test-Path 'portable/photocraft.exe')) { throw 'Falta photocraft.exe' }
+
+      - name: Guardar la descarga
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhotoCraft-Mascaras-Windows-x64
+          path: portable/
+          if-no-files-found: error
