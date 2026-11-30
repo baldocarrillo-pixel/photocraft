@@ -1,0 +1,727 @@
+name: PhotoCraft Windows - SCUNet
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/PhotoCraft-SCUNet-Windows.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  windows-portable:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - name: Obtener el codigo base de PhotoCraft
+        uses: actions/checkout@v4
+        with:
+          repository: storytold/photocraft
+          ref: d06a8fca82bc772dbd4184892e23e177d4fbfe15
+          persist-credentials: false
+
+      - name: Incorporar las mascaras y la reduccion de ruido
+        shell: pwsh
+        run: |
+          $patch = @'
+          diff --git a/crates/engine-core/src/cmd.rs b/crates/engine-core/src/cmd.rs
+          index 615117a8b..ef2d63c4e 100644
+          --- a/crates/engine-core/src/cmd.rs
+          +++ b/crates/engine-core/src/cmd.rs
+          @@ -26,6 +26,8 @@ pub mod actions_cmds;
+           pub mod actions_edit_cmds;
+           pub mod adjust_cmds;
+           mod adjust_params;
+          +#[cfg(not(target_arch = "wasm32"))]
+          +pub mod ai_denoise_cmds;
+           pub mod analysis_cmds;
+           pub mod artboard_cmds;
+           pub mod atn_cmds;
+          diff --git a/crates/engine-core/src/cmd/channel_cmds.rs b/crates/engine-core/src/cmd/channel_cmds.rs
+          index 0c7619d0c..4a992837e 100644
+          --- a/crates/engine-core/src/cmd/channel_cmds.rs
+          +++ b/crates/engine-core/src/cmd/channel_cmds.rs
+          @@ -114,6 +114,8 @@ mod manage;
+           mod planes;
+           mod refs;
+           mod selection;
+          +mod tonal_mask;
+          +pub use tonal_mask::{LuminosityCurve, LuminosityPreview, luminosity_preview};
+           mod spot;
+           mod targeting;
+           mod tone_target;
+          @@ -155,6 +157,15 @@ pub(crate) use view::{fix_view, restore_view_after_undo};
+           
+           pub fn specs() -> Vec<CommandSpec> {
+               vec![
+          +        spec!(
+          +            "layer.layerMask.fromLuminosity",
+          +            "Luminosity Mask",
+          +            ["Layer", "Layer Mask"],
+          +            None,
+          +            r##"{"layer":id?,"range":"highlights|lights|lightMidtones|midtones|darkMidtones|shadows|deepShadows","replace":bool=false,"shift":-100..100=0,"width":25..200=100,"softness":10..200=100}"##,
+          +            has_doc,
+          +            tonal_mask::apply
+          +        ),
+                   spec!(
+                       "select.saveSelection",
+                       "Save Selection…",
+          diff --git a/crates/engine-core/src/cmd/channel_cmds/tests.rs b/crates/engine-core/src/cmd/channel_cmds/tests.rs
+          index 19666516f..6a1b4581c 100644
+          --- a/crates/engine-core/src/cmd/channel_cmds/tests.rs
+          +++ b/crates/engine-core/src/cmd/channel_cmds/tests.rs
+          @@ -693,3 +693,42 @@ fn merge_channels_waits_for_three_grayscale_documents() {
+               s.execute("channel.merge", json!({"mode": "lab"})).unwrap();
+               assert_eq!(s.documents().len(), 2, "the three of one size merged; the other is left");
+           }
+          +
+          +#[test]
+          +fn from_luminosity_preserves_existing_mask_and_undoes_in_one_step() {
+          +    let mut s = session_depth(16);
+          +    s.edit("Three tonal patches", |doc, _| {
+          +        let pixels = doc.layers[0].surface_mut().unwrap();
+          +        for (x, value) in [(0, 0.05), (10, 0.5), (20, 0.95), (30, 0.95)] {
+          +            pixels.fill_rect(Rect::from_xywh(x, 0, 10, 20), &[value, value, value, 1.0]);
+          +        }
+          +        Ok(())
+          +    })
+          +    .unwrap();
+          +    s.execute("layer.newAdjustmentLayer.curves", json!({})).unwrap();
+          +    let id = s.active().unwrap().active_layer.unwrap();
+          +    rect(&mut s, 0, 0, 30, 20, "replace");
+          +    s.execute("layer.layerMask.revealSelection", json!({})).unwrap();
+          +    let previous = doc(&s).layer(id).unwrap().mask.clone();
+          +    s.execute("layer.layerMask.fromLuminosity", json!({"range":"highlights"})).unwrap();
+          +    let mask = doc(&s).layer(id).unwrap().mask.as_ref().unwrap();
+          +    assert!(mask.value(25, 5) > mask.value(15, 5));
+          +    assert_eq!(mask.value(35, 5), 0.0);
+          +    assert!(s.undo());
+          +    assert!(doc(&s).layer(id).unwrap().mask == previous);
+          +
+          +    let preview = luminosity_preview(&s, id).unwrap();
+          +    assert_eq!(doc(&s).layer(id).unwrap().mask, previous);
+          +    let curve = LuminosityCurve::new("midtones", 0.0, 75.0, 65.0).unwrap();
+          +    s.execute("layer.layerMask.fromLuminosity", json!({
+          +        "range":"midtones", "replace":true, "width":75.0, "softness":65.0
+          +    })).unwrap();
+          +    let mask = doc(&s).layer(id).unwrap().mask.as_ref().unwrap();
+          +    assert!(mask.value(15, 5) > mask.value(25, 5));
+          +    assert!(mask.value(15, 5) > mask.value(5, 5));
+          +    for (index, &[tone, _]) in preview.samples.iter().enumerate() {
+          +        let x = (index % preview.size[0]) as i32;
+          +        let y = (index / preview.size[0]) as i32;
+          +        assert!((mask.value(x, y) - curve.weight(tone)).abs() < 0.001);
+          +    }
+          +}
+          diff --git a/crates/engine-core/src/cmd/channel_cmds/tonal_mask.rs b/crates/engine-core/src/cmd/channel_cmds/tonal_mask.rs
+          new file mode 100644
+          index 000000000..1fe2bd044
+          --- /dev/null
+          +++ b/crates/engine-core/src/cmd/channel_cmds/tonal_mask.rs
+          @@ -0,0 +1,119 @@
+          +use photocraft_doc::{Document, LayerContent, LayerId, LayerMask};
+          +
+          +use super::planes::{channel_format, plane_surface, read_plane};
+          +use super::refs::{ChanRef, bad, gray_plane};
+          +use super::{EngineError, Result, Session, Value, json};
+          +
+          +const COMMAND: &str = "layer.layerMask.fromLuminosity";
+          +
+          +/// One curve shared by the preview and the full-resolution mask.
+          +#[derive(Clone, Copy)]
+          +pub struct LuminosityCurve {
+          +    edges: [f32; 4],
+          +    opens_left: bool,
+          +    opens_right: bool,
+          +}
+          +
+          +impl LuminosityCurve {
+          +    pub fn new(preset: &str, shift: f32, width: f32, softness: f32) -> Option<Self> {
+          +        let [low, rise, fall, high] = match preset {
+          +            "highlights" => [150.0, 220.0, 255.0, 255.0],
+          +            "lights" => [85.0, 195.0, 255.0, 255.0],
+          +            "lightMidtones" => [95.0, 168.0, 168.0, 241.0],
+          +            "midtones" => [48.0, 128.0, 128.0, 208.0],
+          +            "darkMidtones" => [14.0, 87.0, 87.0, 160.0],
+          +            "shadows" => [0.0, 0.0, 60.0, 170.0],
+          +            "deepShadows" => [0.0, 0.0, 35.0, 105.0],
+          +            _ => return None,
+          +        };
+          +        if !(-100.0..=100.0).contains(&shift) || !(25.0..=200.0).contains(&width) || !(10.0..=200.0).contains(&softness) {
+          +            return None;
+          +        }
+          +        let center = (low + high) * 0.5;
+          +        let scale = width / 100.0;
+          +        let feather = softness / 100.0;
+          +        let shape = |edge: f32, middle: f32| center + shift + (middle - center + (edge - middle) * feather) * scale;
+          +        let left = (low + rise) * 0.5;
+          +        let right = (fall + high) * 0.5;
+          +        Some(Self { edges: [shape(low, left), shape(rise, left), shape(fall, right), shape(high, right)], opens_left: low == rise, opens_right: fall == high })
+          +    }
+          +
+          +    pub fn weight(self, luminosity: f32) -> f32 {
+          +        let [low, rise, fall, high] = self.edges;
+          +        let tone = luminosity * 255.0;
+          +        let up = if self.opens_left { 1.0 } else { smooth((tone - low) / (rise - low)) };
+          +        let down = if self.opens_right { 1.0 } else { smooth((high - tone) / (high - fall)) };
+          +        up * down
+          +    }
+          +}
+          +
+          +/// A reduced view of the same source pixels used when applying the mask. UI controls can
+          +/// recompute the preview from these samples without compositing the photograph on each drag.
+          +pub struct LuminosityPreview {
+          +    pub size: [usize; 2],
+          +    pub samples: Vec<[f32; 2]>,
+          +}
+          +
+          +pub fn luminosity_preview(s: &Session, id: LayerId) -> Result<LuminosityPreview> {
+          +    let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
+          +    let layer = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
+          +    let width = doc.size.width as usize;
+          +    let height = doc.size.height as usize;
+          +    let stride = width.max(height).div_ceil(220).max(1);
+          +    let size = [width.div_ceil(stride), height.div_ceil(stride)];
+          +    let luminosity = source_luminosity(doc, id)?;
+          +    if size.contains(&0) || luminosity.len() != width.saturating_mul(height) {
+          +        return Err(bad(COMMAND, "could not read the composite for the preview"));
+          +    }
+          +    let mut samples = Vec::with_capacity(size[0] * size[1]);
+          +    for y in (0..height).step_by(stride) {
+          +        for x in (0..width).step_by(stride) {
+          +            let previous = layer.mask.as_ref().map_or(1.0, |mask| mask.surface.sample_channel(x as i32, y as i32, 0));
+          +            samples.push([luminosity[y * width + x], previous]);
+          +        }
+          +    }
+          +    Ok(LuminosityPreview { size, samples })
+          +}
+          +
+          +fn source_luminosity(doc: &Document, id: LayerId) -> Result<Vec<f32>> {
+          +    let mut source = doc.clone();
+          +    let layer = source.layer_mut(id).ok_or(EngineError::NoLayer(id))?;
+          +    // An adjustment must not change the luminance that determines its own mask.
+          +    if matches!(layer.content, LayerContent::Adjustment(_)) {
+          +        layer.visible = false;
+          +    }
+          +    gray_plane(&source, None, None, ChanRef::Composite)
+          +}
+          +
+          +/// Map the composite's grayscale values to the chosen range without changing the selection.
+          +pub(super) fn apply(s: &mut Session, params: &Value) -> Result<Value> {
+          +    let setting = |name: &str, default| match params.get(name) {
+          +        None => Ok(default),
+          +        Some(value) => value.as_f64().map(|v| v as f32).ok_or_else(|| bad(COMMAND, format!("{name} must be numeric"))),
+          +    };
+          +    let range = params.get("range").and_then(Value::as_str).unwrap_or_default();
+          +    let curve = LuminosityCurve::new(range, setting("shift", 0.0)?, setting("width", 100.0)?, setting("softness", 100.0)?)
+          +        .ok_or_else(|| bad(COMMAND, "invalid tonal preset, shift, width or softness"))?;
+          +    let replace = match params.get("replace") {
+          +        None => false,
+          +        Some(value) => value.as_bool().ok_or_else(|| bad(COMMAND, "replace must be a boolean"))?,
+          +    };
+          +    let id = crate::cmd::layer_params::layer_param(s, params)?;
+          +    let doc = &s.active().ok_or(EngineError::NoDocument)?.doc;
+          +    let layer = doc.layer(id).ok_or(EngineError::NoLayer(id))?;
+          +    let mut mask = layer.mask.clone().filter(|_| !replace).unwrap_or_else(LayerMask::reveal_all);
+          +    let area = doc.bounds();
+          +    let format = channel_format(doc);
+          +    let mut values = source_luminosity(doc, id)?;
+          +    let previous = read_plane(&mask.surface, area);
+          +    for (value, old) in values.iter_mut().zip(previous) {
+          +        *value = old * curve.weight(*value);
+          +    }
+          +    mask.surface = plane_surface(&values, area, format);
+          +    crate::cmd::ops::set_mask(s, &json!({"layer": id.0}), "Luminosity Mask", Some(mask))
+          +}
+          +
+          +fn smooth(value: f32) -> f32 {
+          +    let value = value.clamp(0.0, 1.0);
+          +    value * value * (3.0 - 2.0 * value)
+          +}
+          diff --git a/crates/engine-core/src/install.rs b/crates/engine-core/src/install.rs
+          index 70b6af93b..948d18877 100644
+          --- a/crates/engine-core/src/install.rs
+          +++ b/crates/engine-core/src/install.rs
+          @@ -34,6 +34,8 @@ const TABLES: &[Table] = &[
+               ("layer_list_cmds", crate::layer_list_cmds::specs),
+               ("filters", crate::filters::specs),
+               ("filters_ext", crate::filters_ext::specs),
+          +    #[cfg(not(target_arch = "wasm32"))]
+          +    ("ai_denoise_cmds", crate::cmd::ai_denoise_cmds::specs),
+               ("color_to_alpha_cmds", crate::color_to_alpha_cmds::specs),
+               ("gallery_cmds", crate::gallery_cmds::specs),
+               ("gradient_fill_cmds", crate::gradient_fill_cmds::specs),
+          diff --git a/crates/engine/src/install/command_ids.txt b/crates/engine/src/install/command_ids.txt
+          index d0616d278..ba73e6aab 100644
+          --- a/crates/engine/src/install/command_ids.txt
+          +++ b/crates/engine/src/install/command_ids.txt
+          @@ -156,6 +156,7 @@ filter.render.lensFlare
+           filter.render.lightingEffects
+           filter.render.relight
+           filter.noise.reduceNoise
+          +filter.noise.aiDenoise
+           filter.blur.smartBlur
+           filter.blur.lensBlur
+           filter.blur.shapeBlur
+          diff --git a/crates/ui-egui/src/menu_catalog.rs b/crates/ui-egui/src/menu_catalog.rs
+          index 46eba7053..e7af786e5 100644
+          --- a/crates/ui-egui/src/menu_catalog.rs
+          +++ b/crates/ui-egui/src/menu_catalog.rs
+          @@ -609,6 +609,8 @@ pub static CATALOG: &[(&[&str], &str, Option<&str>, &str)] = &[
+               (&["Filter", "Noise"], "Dust & Scratches…", None, "filter.noise.dustAndScratches"),
+               (&["Filter", "Noise"], "Median…", None, "filter.noise.median"),
+               (&["Filter", "Noise"], "Reduce Noise…", None, "filter.noise.reduceNoise"),
+          +    #[cfg(not(target_arch = "wasm32"))]
+          +    (&["Filter", "Noise"], "AI Denoise", None, "filter.noise.aiDenoise"),
+               (&["Filter", "Pixelate"], "Color Halftone…", None, "filter.pixelate.colorHalftone"),
+               (&["Filter", "Pixelate"], "Crystallize…", None, "filter.pixelate.crystallize"),
+               (&["Filter", "Pixelate"], "Facet", None, "filter.pixelate.facet"),
+          diff --git a/crates/ui-egui/src/panels/properties.rs b/crates/ui-egui/src/panels/properties.rs
+          index e49b0666d..0b5a5ce90 100644
+          --- a/crates/ui-egui/src/panels/properties.rs
+          +++ b/crates/ui-egui/src/panels/properties.rs
+          @@ -147,6 +147,7 @@ fn adjustment_controls(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: LayerId,
+               }
+               ui.add_space(6.0);
+               crate::adjust_editors::layer_editor(app, ui, id, adj);
+          +    luminosity_mask_menu(app, ui, id);
+               ui.add_space(6.0);
+               if let Some((_, visible)) = layer(app)
+                   && let Some(&on) = Switch::new(Bind::given(visible)).label(tl!("Adjustment visible")).show(ui).events.committed()
+          @@ -162,6 +163,108 @@ fn adjustment_controls(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: LayerId,
+               }
+           }
+           
+          +fn luminosity_mask_menu(app: &mut PhotocraftApp, ui: &mut egui::Ui, id: LayerId) {
+          +    use photocraft_engine::channel_cmds::{LuminosityCurve, LuminosityPreview, luminosity_preview};
+          +    use std::sync::Arc;
+          +
+          +    #[derive(Clone)]
+          +    struct Controls {
+          +        preset: usize,
+          +        shift: f32,
+          +        width: f32,
+          +        softness: f32,
+          +        replace: bool,
+          +    }
+          +
+          +    let Some(state) = app.session.active() else { return };
+          +    let document = state.doc.id;
+          +    let revision = state.revision;
+          +    let has_mask = state.doc.layer(id).is_some_and(|layer| layer.mask.is_some());
+          +    let key = ui.make_persistent_id(("luminosity-controls", document, id));
+          +    let preview_key = ui.make_persistent_id(("luminosity-preview", document, id));
+          +    ui.collapsing(tl!("Luminosity Mask"), |ui| {
+          +        let mut controls =
+          +            ui.ctx().data(|data| data.get_temp::<Controls>(key)).unwrap_or(Controls { preset: 0, shift: 0.0, width: 100.0, softness: 100.0, replace: false });
+          +        let presets = [
+          +            ("highlights", tl!("Highlights")),
+          +            ("lights", tl!("Lights")),
+          +            ("lightMidtones", tl!("Light Midtones")),
+          +            ("midtones", tl!("Midtones")),
+          +            ("darkMidtones", tl!("Dark Midtones")),
+          +            ("shadows", tl!("Shadows")),
+          +            ("deepShadows", tl!("Deep Shadows")),
+          +        ];
+          +        let previous_preset = controls.preset;
+          +        ui.horizontal_wrapped(|ui| {
+          +            for (index, (_, label)) in presets.iter().enumerate() {
+          +                ui.selectable_value(&mut controls.preset, index, *label);
+          +            }
+          +        });
+          +        if controls.preset != previous_preset {
+          +            controls.shift = 0.0;
+          +            controls.width = 100.0;
+          +            controls.softness = 100.0;
+          +        }
+          +        ui.add(egui::Slider::new(&mut controls.shift, -100.0..=100.0).integer().text(tl!("Tonal shift")));
+          +        ui.add(egui::Slider::new(&mut controls.width, 25.0..=200.0).integer().suffix("%").text(tl!("Range width")));
+          +        ui.add(egui::Slider::new(&mut controls.softness, 10.0..=200.0).integer().suffix("%").text(tl!("Transition softness")));
+          +        if has_mask {
+          +            ui.checkbox(&mut controls.replace, tl!("Replace existing mask"));
+          +        } else {
+          +            controls.replace = false;
+          +        }
+          +
+          +        let cached = ui.ctx().data(|data| data.get_temp::<(u64, Result<Arc<LuminosityPreview>, Arc<str>>)>(preview_key));
+          +        let preview = match cached {
+          +            Some((cached_revision, result)) if cached_revision == revision => result,
+          +            _ => {
+          +                let result = luminosity_preview(&app.session, id).map(Arc::new).map_err(|error| Arc::<str>::from(error.to_string()));
+          +                ui.ctx().data_mut(|data| data.insert_temp(preview_key, (revision, result.clone())));
+          +                result
+          +            }
+          +        };
+          +        let preset = presets[controls.preset].0;
+          +        let Some(curve) = LuminosityCurve::new(preset, controls.shift, controls.width, controls.softness) else { return };
+          +        if let Ok(preview) = &preview {
+          +            let display_key = (revision, controls.preset, controls.shift.to_bits(), controls.width.to_bits(), controls.softness.to_bits(), controls.replace);
+          +            let texture_key = ui.make_persistent_id(("luminosity-texture", document, id));
+          +            let texture = match ui.ctx().data(|data| data.get_temp::<((u64, usize, u32, u32, u32, bool), egui::TextureHandle)>(texture_key)) {
+          +                Some((cached_key, texture)) if cached_key == display_key => texture,
+          +                _ => {
+          +                    let pixels: Vec<_> = preview
+          +                        .samples
+          +                        .iter()
+          +                        .map(|&[tone, old]| {
+          +                            let value = curve.weight(tone) * if controls.replace { 1.0 } else { old };
+          +                            egui::Color32::from_gray((value.clamp(0.0, 1.0) * 255.0).round() as u8)
+          +                        })
+          +                        .collect();
+          +                    let texture = ui.ctx().load_texture("luminosity-mask", egui::ColorImage::new(preview.size, pixels), egui::TextureOptions::LINEAR);
+          +                    ui.ctx().data_mut(|data| data.insert_temp(texture_key, (display_key, texture.clone())));
+          +                    texture
+          +                }
+          +            };
+          +            ui.add(egui::Image::new(&texture).max_width(ui.available_width()).alt_text(tl!("Black-and-white luminosity mask preview")));
+          +        } else if let Err(error) = &preview {
+          +            ui.label(error.as_ref());
+          +        }
+          +        ui.ctx().data_mut(|data| data.insert_temp(key, controls.clone()));
+          +        if clicked(&Button::new(tl!("Apply luminosity mask")).show(ui))
+          +            && app
+          +                .run(
+          +                    "layer.layerMask.fromLuminosity",
+          +                    json!({
+          +                        "layer": id.0, "range": preset, "shift": controls.shift, "width": controls.width,
+          +                        "softness": controls.softness, "replace": controls.replace
+          +                    }),
+          +                )
+          +                .is_ok()
+          +        {
+          +            let _ = app.run("channel.target.composite", json!({}));
+          +        }
+          +    });
+          +}
+          +
+           #[cfg(test)]
+           mod tests {
+               use egui_kittest::Harness;
+          diff --git a/crates/engine-core/src/cmd/ai_denoise_cmds.rs b/crates/engine-core/src/cmd/ai_denoise_cmds.rs
+          new file mode 100644
+          index 000000000..4f379a56c
+          --- /dev/null
+          +++ b/crates/engine-core/src/cmd/ai_denoise_cmds.rs
+          @@ -0,0 +1,276 @@
+          +//! The desktop bridge to a locally configured chaiNNer denoise chain.
+          +
+          +use std::path::{Path, PathBuf};
+          +use std::process::{Command, Stdio};
+          +use std::time::Duration;
+          +
+          +use photocraft_codecs::{self as codecs, ChannelLayout, Format, Image};
+          +use photocraft_color::{ColorMode, SampleType};
+          +use photocraft_doc::{Document, Layer, LayerContent, LayerId};
+          +use serde::Deserialize;
+          +use serde_json::{Value, json};
+          +
+          +use crate::{CommandSpec, EngineError, Result, Session, jobs::JobCtx};
+          +
+          +const LABEL: &str = "AI Denoise";
+          +const CONFIG: &str = "photocraft-ai-denoise.json";
+          +
+          +/// Only the user's local configuration selects the executable and chain. Command arguments
+          +/// cannot supply either path.
+          +#[derive(Deserialize)]
+          +#[serde(deny_unknown_fields, rename_all = "camelCase")]
+          +struct Configuration {
+          +    executable: Option<PathBuf>,
+          +    model: Option<PathBuf>,
+          +    chain: PathBuf,
+          +    model_input: String,
+          +    image_input: String,
+          +    output_directory: String,
+          +    output_name: String,
+          +}
+          +
+          +pub fn specs() -> Vec<CommandSpec> {
+          +    vec![cmd!("filter.noise.aiDenoise", "AI Denoise", ["Filter", "Noise"], None, "{}", enabled, run)]
+          +}
+          +
+          +fn enabled(session: &Session) -> std::result::Result<(), String> {
+          +    if session.authorize.is_some() {
+          +        return Err("AI Denoise is unavailable in restricted automation.".into());
+          +    }
+          +    let state = session.active().ok_or("No document is open.")?;
+          +    if state.doc.mode != ColorMode::Rgb || state.doc.depth != SampleType::U16 {
+          +        return Err("AI Denoise requires an RGB document at 16 bits/channel.".into());
+          +    }
+          +    Ok(())
+          +}
+          +
+          +fn run(session: &mut Session, _params: &Value) -> Result<Value> {
+          +    enabled(session).map_err(EngineError::Other)?;
+          +
+          +    crate::jobs::edit_job(
+          +        session,
+          +        LABEL,
+          +        |doc, active, ctx| {
+          +            let exe = std::env::current_exe().map_err(failure)?;
+          +            let config_path = exe.with_file_name(CONFIG);
+          +            let raw = photocraft_format::read::read_file_limited(&config_path, 64 * 1024)
+          +                .map_err(|error| EngineError::Other(format!("Configure AI Denoise in {} ({error}).", config_path.display())))?;
+          +            let mut config: Configuration = serde_json::from_slice(&raw).map_err(failure)?;
+          +            if config.chain.is_relative() {
+          +                config.chain = config_path.with_file_name(&config.chain);
+          +            }
+          +            if config.executable.is_none() {
+          +                config.executable = find_chainner();
+          +            }
+          +            if config.model.is_none() {
+          +                config.model = find_model(&config_path);
+          +            }
+          +            let result = denoise(doc, ctx, &config)?;
+          +            Ok(insert(doc, active, result))
+          +        },
+          +        |layer| json!({"layerId": layer.0}),
+          +    )
+          +}
+          +
+          +fn denoise(doc: &Document, ctx: &JobCtx, config: &Configuration) -> Result<Layer> {
+          +    let executable = config
+          +        .executable
+          +        .as_deref()
+          +        .filter(|path| path.is_absolute() && path.is_file())
+          +        .ok_or_else(|| EngineError::Other("chaiNNer was not found. Set its executable path in photocraft-ai-denoise.json.".into()))?;
+          +    if cfg!(windows) && !executable.file_name().is_some_and(|name| name.eq_ignore_ascii_case("chainner.exe")) {
+          +        return Err(EngineError::Other("Select the installed chaiNNer.exe file.".into()));
+          +    }
+          +    if !config.chain.is_absolute() || !config.chain.is_file() || !config.chain.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("chn")) {
+          +        return Err(EngineError::Other("The configured chaiNNer .chn chain was not found.".into()));
+          +    }
+          +    let model = config
+          +        .model
+          +        .as_deref()
+          +        .filter(|path| path.is_absolute() && path.is_file())
+          +        .ok_or_else(|| EngineError::Other("SCUNet was not found. Copy scunet_color_real_psnr.pth next to PhotoCraft.".into()))?;
+          +
+          +    ctx.progress(0.05, "Preparing 16-bit image");
+          +    let mut input = photocraft_io::document_to_image(doc, &mut Vec::new()).map_err(failure)?;
+          +    if input.layout() != ChannelLayout::Rgb || input.sample_type() != codecs::SampleType::U16 {
+          +        return Err(EngineError::Other("AI Denoise requires an opaque RGB composite at 16 bits/channel.".into()));
+          +    }
+          +    input.meta = Default::default();
+          +    ctx.check()?;
+          +
+          +    let folder = tempfile::Builder::new().prefix("photocraft-denoise-").tempdir().map_err(failure)?;
+          +    let input_path = folder.path().join("input.png");
+          +    let bytes = codecs::encode(&input, Format::Png, &codecs::EncodeOptions::default()).map_err(failure)?;
+          +    std::fs::write(&input_path, bytes).map_err(failure)?;
+          +    let source_profile = input.icc.take();
+          +    drop(input);
+          +
+          +    let overrides = folder.path().join("override.json");
+          +    std::fs::write(&overrides, serde_json::to_vec(&override_values(config, &input_path, folder.path(), model)?).map_err(failure)?).map_err(failure)?;
+          +    ctx.check()?;
+          +    ctx.progress(0.25, "Reducing noise locally");
+          +    run_chain(executable, &config.chain, &overrides, ctx)?;
+          +
+          +    ctx.progress(0.9, "Checking the processed image");
+          +    let limit = u64::from(doc.size.width).saturating_mul(u64::from(doc.size.height)).saturating_mul(8).saturating_add(1024 * 1024);
+          +    let bytes = photocraft_format::read::read_file_limited(&folder.path().join("denoised.png"), limit)
+          +        .map_err(|error| EngineError::Other(format!("chaiNNer did not return denoised.png. Check that Save Image uses PNG and 16 Bits/Channel ({error}).")))?;
+          +    // Read the dimensions before decoding, so a chain which resized the photo cannot exhaust
+          +    // the memory budget by returning a large, highly compressed image.
+          +    let header = bytes.get(..29).filter(|header| header.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR"));
+          +    if !header.is_some_and(|h| h[16..20] == doc.size.width.to_be_bytes() && h[20..24] == doc.size.height.to_be_bytes() && h[24..26] == [16, 2]) {
+          +        return Err(EngineError::Other("chaiNNer must return a 16-bit RGB PNG at the original size.".into()));
+          +    }
+          +    let image = codecs::decode(&bytes).map_err(failure)?;
+          +    ctx.check()?;
+          +    result_layer(image, source_profile.as_deref())
+          +}
+          +
+          +fn find_chainner() -> Option<PathBuf> {
+          +    let root = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("chaiNNer");
+          +    [root.join("app-0.26.1").join("chaiNNer.exe"), root.join("chaiNNer.exe")]
+          +        .into_iter()
+          +        .chain(std::env::var_os("ProgramFiles").map(|base| PathBuf::from(base).join("chaiNNer").join("chaiNNer.exe")))
+          +        .find(|path| path.is_file())
+          +}
+          +
+          +fn find_model(config_path: &Path) -> Option<PathBuf> {
+          +    let name = "scunet_color_real_psnr.pth";
+          +    let sibling = config_path.with_file_name(name);
+          +    std::iter::once(sibling)
+          +        .chain(std::env::var_os("USERPROFILE").map(|base| PathBuf::from(base).join("Downloads").join("Acciones CGPT").join(name)))
+          +        .find(|path| path.is_file())
+          +}
+          +
+          +fn override_values(config: &Configuration, image: &Path, directory: &Path, model: &Path) -> Result<Value> {
+          +    let mut inputs = serde_json::Map::new();
+          +    for (key, value) in [
+          +        (&config.image_input, json!(image)),
+          +        (&config.model_input, json!(model)),
+          +        (&config.output_directory, json!(directory)),
+          +        (&config.output_name, json!("denoised")),
+          +    ] {
+          +        if key.trim().is_empty() || inputs.insert(key.clone(), value).is_some() {
+          +            return Err(EngineError::Other("Set four different chaiNNer input override IDs in the configuration.".into()));
+          +        }
+          +    }
+          +    Ok(json!({"inputs": inputs}))
+          +}
+          +
+          +fn run_chain(executable: &Path, chain: &Path, overrides: &Path, ctx: &JobCtx) -> Result<()> {
+          +    let mut command = Command::new(executable);
+          +    command.arg("run").arg(chain).arg("--override").arg(overrides).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+          +    #[cfg(windows)]
+          +    {
+          +        use std::os::windows::process::CommandExt;
+          +        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+          +    }
+          +    let mut child = command.spawn().map_err(failure)?;
+          +    let status = loop {
+          +        match (ctx.check(), child.try_wait()) {
+          +            (Ok(()), Ok(Some(status))) => break status,
+          +            (Ok(()), Ok(None)) => std::thread::sleep(Duration::from_millis(100)),
+          +            (check, wait) => {
+          +                let _ = child.kill();
+          +                let _ = child.wait();
+          +                check?;
+          +                return Err(EngineError::Other(format!("Failed while waiting for chaiNNer: {wait:?}")));
+          +            }
+          +        }
+          +    };
+          +    if !status.success() {
+          +        return Err(EngineError::Other(format!("chaiNNer failed ({status}). Check that your denoise chain works in chaiNNer.")));
+          +    }
+          +    Ok(())
+          +}
+          +
+          +fn result_layer(image: Image, source_profile: Option<&[u8]>) -> Result<Layer> {
+          +    if image.icc.as_deref().is_some_and(|profile| Some(profile) != source_profile) {
+          +        return Err(EngineError::Other("chaiNNer returned a different color profile.".into()));
+          +    }
+          +    // An untagged result uses the source sample encoding. Leave the destination document's
+          +    // profile in place, so the returned RGB values use the same interpretation.
+          +    if image.layout() != ChannelLayout::Rgb || image.sample_type() != codecs::SampleType::U16 {
+          +        return Err(EngineError::Other("chaiNNer must return a 16-bit RGB image.".into()));
+          +    }
+          +    let imported = photocraft_io::image_to_document(LABEL, &image).map_err(failure)?;
+          +    let surface = imported
+          +        .document
+          +        .layers
+          +        .iter()
+          +        .find_map(|layer| match &layer.content {
+          +            LayerContent::Raster(surface) => Some(surface.clone()),
+          +            _ => None,
+          +        })
+          +        .ok_or_else(|| EngineError::Other("chaiNNer returned no image pixels.".into()))?;
+          +    Ok(Layer::new(LABEL, LayerContent::Raster(surface)))
+          +}
+          +
+          +fn insert(doc: &mut Document, active: &mut Option<LayerId>, layer: Layer) -> LayerId {
+          +    let id = layer.id;
+          +    doc.layers.push(layer);
+          +    *active = Some(id);
+          +    id
+          +}
+          +
+          +fn failure(error: impl std::fmt::Display) -> EngineError {
+          +    EngineError::Other(format!("AI Denoise: {error}"))
+          +}
+          +
+          +#[cfg(all(test, unix))]
+          +mod tests {
+          +    use super::*;
+          +    use std::os::unix::fs::PermissionsExt;
+          +
+          +    #[test]
+          +    fn background_chain_round_trip_preserves_rgb_samples_and_inserts_one_layer() {
+          +        let dir = tempfile::tempdir().unwrap();
+          +        let chain = dir.path().join("test.chn");
+          +        std::fs::write(&chain, "").unwrap();
+          +        let executable = dir.path().join("copy-image");
+          +        // A process double for the documented CLI. The pixel values are intentionally not
+          +        // multiples of 257, so a round trip through 8-bit samples could not pass.
+          +        std::fs::write(
+          +            &executable,
+          +            "#!/bin/sh\nset -eu\n[ \"$1\" = run ]\n[ \"$3\" = --override ]\ndest=$(dirname \"$4\")\ncp \"$dest/input.png\" \"$dest/denoised.png\"\n",
+          +        )
+          +        .unwrap();
+          +        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+          +        let model = dir.path().join("test.pth");
+          +        std::fs::write(&model, "").unwrap();
+          +        let config = Configuration {
+          +            executable: Some(executable),
+          +            model: Some(model),
+          +            chain,
+          +            model_input: "model".into(),
+          +            image_input: "input".into(),
+          +            output_directory: "folder".into(),
+          +            output_name: "name".into(),
+          +        };
+          +        let native = [12345u16, 23456, 34567, 12346, 23457, 34568].into_iter().flat_map(u16::to_ne_bytes).collect();
+          +        let profile = craft_cms::Builtin::Srgb.profile().to_bytes();
+          +        let input = Image::from_raw(2, 1, ChannelLayout::Rgb, codecs::SampleType::U16, native).unwrap().with_icc(Some(profile.to_vec()));
+          +        let mut doc = photocraft_io::image_to_document("Test", &input).unwrap().document;
+          +        let source_id = doc.layers.iter().next().unwrap().id;
+          +        let result = denoise(&doc, &JobCtx::new(), &config).unwrap();
+          +        let mut active = Some(source_id);
+          +        let id = insert(&mut doc, &mut active, result);
+          +        assert_ne!(source_id, id);
+          +        assert_eq!(Some(id), active);
+          +        assert_eq!(doc.layers.len(), 2);
+          +        assert_eq!(doc.depth, SampleType::U16);
+          +        assert_eq!(doc.icc_profile.as_deref(), Some(&*profile));
+          +        assert_eq!(photocraft_io::document_to_image(&doc, &mut Vec::new()).unwrap().data(), input.data());
+          +    }
+          +
+          +    #[test]
+          +    fn rejects_a_result_with_reduced_precision_or_a_different_profile() {
+          +        let image = Image::new(1, 1, ChannelLayout::Rgb, codecs::SampleType::U8).unwrap();
+          +        assert!(result_layer(image, None).is_err());
+          +
+          +        let profile = craft_cms::Builtin::Srgb.profile().to_bytes();
+          +        let image = Image::new(1, 1, ChannelLayout::Rgb, codecs::SampleType::U16).unwrap().with_icc(Some(profile.to_vec()));
+          +        let different = craft_cms::Builtin::LinearSrgb.profile().to_bytes();
+          +        assert!(result_layer(image, Some(different.as_slice())).is_err());
+          +    }
+          +}
+          '@
+          $path = Join-Path $env:RUNNER_TEMP 'photocraft-luminosity.patch'
+          $patch = $patch.Replace("`r`n", "`n")
+          [System.IO.File]::WriteAllText($path, $patch + "`n", [System.Text.UTF8Encoding]::new($false))
+          git apply --check $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git apply $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compilar y preparar la version portatil
+        shell: pwsh
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+          PHOTOCRAFT_REQUIRE_WINRES: '1'
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked -p photocraft --target x86_64-pc-windows-msvc --features heif
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path portable | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/photocraft.exe portable/
+          Copy-Item packaging/windows/portable.txt,LICENSE-MIT,LICENSE-APACHE,NOTICE,ATTRIBUTION.md portable/
+          $chain = @'
+          {"version":"0.26.1","content":{"nodes":[{"data":{"schemaId":"chainner:image:load","inputData":{},"id":"839819a5-16e7-41c3-9229-a40697c090df"},"id":"839819a5-16e7-41c3-9229-a40697c090df","position":{"x":-42.42195096343619,"y":179.63467389457028},"type":"regularNode","selected":false,"height":436,"width":240},{"data":{"schemaId":"chainner:pytorch:load_model","inputData":{},"id":"5b3f92ef-23d8-46ce-84ee-d38ffb57b45b"},"id":"5b3f92ef-23d8-46ce-84ee-d38ffb57b45b","position":{"x":206.39005638167333,"y":583.5934693280625},"type":"regularNode","selected":false,"height":252,"width":240},{"data":{"schemaId":"chainner:pytorch:upscale_image","inputData":{"2":0,"3":0,"4":0,"5":4,"6":256,"7":0},"id":"26967983-7aff-447a-8661-a693d28a97f3"},"id":"26967983-7aff-447a-8661-a693d28a97f3","position":{"x":318.55661166460936,"y":166.64314006974874},"type":"regularNode","selected":false,"height":284,"width":240},{"data":{"schemaId":"chainner:image:save","inputData":{"4":"png","5":95,"6":"BC1_UNORM_SRGB","7":0,"8":0,"9":0,"10":0,"11":2167057,"12":0,"13":0,"14":0,"15":"u16","16":"u16","17":"4:2:0","18":1,"1000":0},"inputHeight":{"2":80,"3":80},"nodeWidth":214,"id":"2c3328a2-b11b-4ff8-8172-295a6790784e"},"id":"2c3328a2-b11b-4ff8-8172-295a6790784e","position":{"x":901.3050889147879,"y":387.10253495763715},"type":"regularNode","selected":false,"height":468,"width":240}],"edges":[{"id":"scunet-output-to-save","sourceHandle":"26967983-7aff-447a-8661-a693d28a97f3-0","targetHandle":"2c3328a2-b11b-4ff8-8172-295a6790784e-0","source":"26967983-7aff-447a-8661-a693d28a97f3","target":"2c3328a2-b11b-4ff8-8172-295a6790784e","type":"main","animated":false,"data":{}},{"id":"533706a5-974f-4754-b5eb-437fc52186a1","sourceHandle":"5b3f92ef-23d8-46ce-84ee-d38ffb57b45b-0","targetHandle":"26967983-7aff-447a-8661-a693d28a97f3-0","source":"5b3f92ef-23d8-46ce-84ee-d38ffb57b45b","target":"26967983-7aff-447a-8661-a693d28a97f3","type":"main","animated":false,"data":{}},{"id":"d8ee85d8-f80d-45fc-9adf-678ab3f95fe1","sourceHandle":"839819a5-16e7-41c3-9229-a40697c090df-0","targetHandle":"26967983-7aff-447a-8661-a693d28a97f3-1","source":"839819a5-16e7-41c3-9229-a40697c090df","target":"26967983-7aff-447a-8661-a693d28a97f3","type":"main","animated":false,"data":{}}],"viewport":{"x":288.290163420004,"y":181.44137496838903,"zoom":0.934162624929854}},"timestamp":"2026-11-30T13:45:33.889Z","checksum":"01d48bd944bc677a4cad79801d2af386","migration":45}
+          '@
+          $config = @'
+          {
+            "chain": "photocraft-scunet.chn",
+            "imageInput": "#839819a5-16e7-41c3-9229-a40697c090df:0",
+            "modelInput": "#5b3f92ef-23d8-46ce-84ee-d38ffb57b45b:0",
+            "outputDirectory": "#2c3328a2-b11b-4ff8-8172-295a6790784e:1",
+            "outputName": "#2c3328a2-b11b-4ff8-8172-295a6790784e:3"
+          }
+          '@
+          $utf8 = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText((Join-Path $PWD 'portable/photocraft-scunet.chn'), $chain, $utf8)
+          [System.IO.File]::WriteAllText((Join-Path $PWD 'portable/photocraft-ai-denoise.json'), $config, $utf8)
+          if (!(Test-Path 'portable/photocraft.exe')) { throw 'Falta photocraft.exe' }
+
+      - name: Guardar la descarga
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhotoCraft-SCUNet-Windows-x64
+          path: portable/
+          if-no-files-found: error
