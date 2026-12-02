@@ -1,4 +1,4 @@
-name: PhotoCraft Windows - Edicion rapida
+name: PhotoCraft Windows - Edicion rapida v2
 
 on:
   workflow_dispatch:
@@ -779,10 +779,10 @@ jobs:
                #[test]
                fn stamp_visible_fills_an_empty_active_layer_instead_of_adding_one() {
           diff --git a/crates/ui-egui/src/menu_catalog.rs b/crates/ui-egui/src/menu_catalog.rs
-          index de927bc..89145fc 100644
+          index 79fa44f..3aa84d7 100644
           --- a/crates/ui-egui/src/menu_catalog.rs
           +++ b/crates/ui-egui/src/menu_catalog.rs
-          @@ -802,6 +802,7 @@ pub static CATALOG: &[(&[&str], &str, Option<&str>, &str)] = &[
+          @@ -806,6 +806,7 @@ pub static CATALOG: &[(&[&str], &str, Option<&str>, &str)] = &[
                (&["Window"], "Paths", None, "window.panel.paths"),
                (&["Window"], "Patterns", None, "window.panel.patterns"),
                (&["Window"], "Properties", None, "window.panel.properties"),
@@ -790,6 +790,27 @@ jobs:
                (&["Window"], "Shapes", None, "window.panel.shapes"),
                (&["Window"], "Styles", None, "window.panel.styles"),
                (&["Window"], "Swatches", None, "window.panel.swatches"),
+          diff --git a/crates/ui-egui/src/menus/view_cmds/dispatch.rs b/crates/ui-egui/src/menus/view_cmds/dispatch.rs
+          index 62a94a1..4b826aa 100644
+          --- a/crates/ui-egui/src/menus/view_cmds/dispatch.rs
+          +++ b/crates/ui-egui/src/menus/view_cmds/dispatch.rs
+          @@ -8,7 +8,7 @@ use super::screen_mode_names;
+           use super::{LANGUAGE, PIXEL_ASPECTS, PhotocraftApp, SCREEN_MODES, Show, SnapTo, Value, json};
+           
+           /// The ids `panel_docking::command` runs for Window › panels and the Type menu's Character and Paragraph.
+          -const PANEL_IDS: [&str; 27] = [
+          +const PANEL_IDS: [&str; 28] = [
+               "window.panel.layerComps",
+               "window.panel.layers",
+               "window.panel.history",
+          @@ -34,6 +34,7 @@ const PANEL_IDS: [&str; 27] = [
+               "window.panel.characterStyles",
+               "window.panel.paragraphStyles",
+               "window.panel.timeline",
+          +    "window.panel.quickEdit",
+               "type.panels.character",
+               "type.panels.paragraph",
+           ];
           diff --git a/crates/ui-egui/src/panels.rs b/crates/ui-egui/src/panels.rs
           index 0a90801..9bd0bad 100644
           --- a/crates/ui-egui/src/panels.rs
@@ -803,14 +824,15 @@ jobs:
            pub(crate) mod registry;
            pub mod smart_ui;
           diff --git a/crates/ui-egui/src/panels/panel_docking/tests.rs b/crates/ui-egui/src/panels/panel_docking/tests.rs
-          index 9f7113a..9555e6a 100644
+          index 9f7113a..07e1139 100644
           --- a/crates/ui-egui/src/panels/panel_docking/tests.rs
           +++ b/crates/ui-egui/src/panels/panel_docking/tests.rs
-          @@ -338,6 +338,9 @@ fn main_workspace_file_loads_as_the_default_and_saves_as_a_workspace() {
+          @@ -338,6 +338,10 @@ fn main_workspace_file_loads_as_the_default_and_saves_as_a_workspace() {
                    assert!(is_shown(&app, entry.id) || app.ui.docking.hidden().iter().any(|(panel, _)| panel == entry.id), "{} is shown or can be reopened", entry.id);
                }
                assert!(is_shown(&app, "layers"));
           +    assert!(!is_shown(&app, "quickEdit"));
+          +    assert!(crate::menus::is_enabled(&app, "window.panel.quickEdit"), "the Window menu can open Quick Edit without a document");
           +    invoke(&mut app, "window.panel.quickEdit", json!({})).unwrap();
           +    assert!(is_front(&app, "quickEdit") && floating(&app, "quickEdit"), "Quick Edit opens as a floating panel in a saved workspace");
                // The save predates the toolbar panel and has no start dock: the toolbar comes back docked at the start.
@@ -1062,6 +1084,6 @@ jobs:
       - name: Guardar la descarga
         uses: actions/upload-artifact@v4
         with:
-          name: PhotoCraft-Restormer-Edicion-Rapida-Windows-x64
+          name: PhotoCraft-Restormer-Edicion-Rapida-Windows-x64-v2
           path: portable/
           if-no-files-found: error
