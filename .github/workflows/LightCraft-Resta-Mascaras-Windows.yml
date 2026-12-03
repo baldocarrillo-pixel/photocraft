@@ -1,0 +1,323 @@
+name: LightCraft Windows - Resta de mascaras
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/LightCraft-Resta-Mascaras-Windows.yml
+
+permissions:
+  contents: read
+
+jobs:
+  lightcraft:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - name: Obtener el codigo base de LightCraft
+        uses: actions/checkout@v4
+        with:
+          repository: storytold/lightcraft
+          ref: c1f2cf664a54e6cf464e6eb5f0a7d19f84b1939f
+          persist-credentials: false
+
+      - name: Incorporar el selector de PhotoCraft
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $patch = @'
+          diff --git a/crates/ui-egui/src/dialogs/settings/general.rs b/crates/ui-egui/src/dialogs/settings/general.rs
+          index 1080710..6c5b4a9 100644
+          --- a/crates/ui-egui/src/dialogs/settings/general.rs
+          +++ b/crates/ui-egui/src/dialogs/settings/general.rs
+          @@ -83,6 +83,13 @@ pub(super) fn general_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens
+                           .hint(crate::i18n::tr("Found automatically"))
+                           .width(220.0),
+                   );
+          +        if cfg!(target_os = "windows") && app.services.picker.is_some() {
+          +            let browse = ui.button(crate::i18n::tr("Choose PhotoCraft…"));
+          +            register(ui, "button:choosePhotoCraft", browse.rect);
+          +            if browse.clicked() {
+          +                crate::pick::choose_photocraft(app, ui.ctx());
+          +            }
+          +        }
+               });
+               edit_file_rows(ui, t, "photocraftFile", &mut app.ui.settings.photocraft_file);
+               hint(
+          diff --git a/crates/ui-egui/src/menus.rs b/crates/ui-egui/src/menus.rs
+          index a8d737c..2c69a61 100644
+          --- a/crates/ui-egui/src/menus.rs
+          +++ b/crates/ui-egui/src/menus.rs
+          @@ -9,6 +9,7 @@ use crate::pick::{PickRequest, Picked};
+           use crate::state::{BeforeAfter, Dialog, RightPanel, ViewMode, Zoom};
+           
+           mod files;
+          +pub(crate) use files::photocraft_executable;
+           mod run;
+           mod ui_commands;
+           
+          diff --git a/crates/ui-egui/src/menus/files.rs b/crates/ui-egui/src/menus/files.rs
+          index 42abcdd..7691de9 100644
+          --- a/crates/ui-egui/src/menus/files.rs
+          +++ b/crates/ui-egui/src/menus/files.rs
+          @@ -123,7 +123,11 @@ fn edit_in_inner(app: &mut LightcraftApp, ctx: &egui::Context, p: &Value, photoc
+               } else {
+                   (settings.external_file, settings.external_editor.clone())
+               };
+          -    let editor = p.get("app").and_then(Value::as_str).map_or(configured, str::to_string);
+          +    let editor = match p.get("app").and_then(Value::as_str) {
+          +        Some(editor) => editor.to_string(),
+          +        None if cfg!(target_os = "windows") && photocraft && !settings.photocraft_path.trim().is_empty() => photocraft_executable(&configured)?,
+          +        None => configured,
+          +    };
+               if let Some(check) = app.services.check_editor.as_ref() {
+                   check(&editor)?;
+               }
+          @@ -175,6 +179,24 @@ fn edit_in_inner(app: &mut LightcraftApp, ctx: &egui::Context, p: &Value, photoc
+               Ok(r)
+           }
+           
+          +/// Resolve an explicit Windows PhotoCraft location before rendering the edited copy.
+          +/// Explorer's Copy as path can add quotes, and a portable folder can be pasted as-is.
+          +pub(crate) fn photocraft_executable(path: &str) -> Result<String, String> {
+          +    let path = path.trim();
+          +    let path = path.strip_prefix('"').and_then(|path| path.strip_suffix('"')).unwrap_or(path);
+          +    let mut executable = std::path::PathBuf::from(path);
+          +    if executable.is_absolute() && executable.is_dir() {
+          +        executable.push("photocraft.exe");
+          +    }
+          +    if !executable.is_absolute() || !executable.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe")) || !executable.is_file() {
+          +        return Err(crate::i18n::tr_format!(
+          +            "PhotoCraft executable not found at {path}. Choose its location in Settings → External Editing.",
+          +            path = path
+          +        ));
+          +    }
+          +    Ok(executable.to_string_lossy().into_owned())
+          +}
+          +
+           /// Most originals one Open Original hands the editor (each starts it once).
+           const MAX_ORIGINALS: usize = 50;
+           
+          diff --git a/crates/ui-egui/src/pick.rs b/crates/ui-egui/src/pick.rs
+          index c7e8e74..21aca38 100644
+          --- a/crates/ui-egui/src/pick.rs
+          +++ b/crates/ui-egui/src/pick.rs
+          @@ -66,6 +66,17 @@ pub const CURVE_PRESET_EXTENSIONS: &[&str] = &["lccurve", "json"];
+           /// channel with the chosen paths (none = cancelled). `Err` when no dialog could be started.
+           pub type Picker = Box<dyn FnMut(PickRequest) -> Result<Receiver<Vec<String>>, String>>;
+           
+          +const PHOTOCRAFT_EXECUTABLE: &str = "settings.photocraftExecutable";
+          +
+          +/// Open the Windows picker from Settings. The answer is consumed here, without exposing
+          +/// a command that can persist a program path through the control channel.
+          +pub(crate) fn choose_photocraft(app: &mut LightcraftApp, ctx: &egui::Context) {
+          +    let request = PickRequest::file(crate::i18n::tr("Choose PhotoCraft"), crate::i18n::tr("Windows applications"), &["exe"]);
+          +    if matches!(ask(app, PHOTOCRAFT_EXECUTABLE, &Value::Null, "path", request, |_| None), Picked::Unavailable) {
+          +        app.toast_error(ctx, crate::i18n::tr("Couldn't open the file picker"));
+          +    }
+          +}
+          +
+           /// A dialog that is up for a command. When it closes, the command runs again with the answer
+           /// under `key`.
+           pub struct Pending {
+          @@ -151,6 +162,17 @@ pub fn poll(app: &mut LightcraftApp, ctx: &egui::Context) {
+               }
+               app.pending_picks = waiting;
+               for (p, paths) in answered {
+          +        if p.command == PHOTOCRAFT_EXECUTABLE {
+          +            let Some(path) = paths.first() else { continue };
+          +            match crate::menus::photocraft_executable(path) {
+          +                Ok(path) => {
+          +                    app.ui.settings.photocraft_path = path;
+          +                    app.toast(ctx, crate::i18n::tr("PhotoCraft location saved").to_string());
+          +                }
+          +                Err(e) => app.toast_error(ctx, e),
+          +            }
+          +            continue;
+          +        }
+                   let params = with_answer(&p.params, p.key, p.kind, &paths);
+                   match app.run(&p.command, params) {
+                       Ok(r) => {
+          diff --git a/crates/ui-egui/src/tests/masking.rs b/crates/ui-egui/src/tests/masking.rs
+          index 0a93cff..7b6d920 100644
+          --- a/crates/ui-egui/src/tests/masking.rs
+          +++ b/crates/ui-egui/src/tests/masking.rs
+          @@ -1531,19 +1531,47 @@ fn edit_in_photocraft_opens_a_psd_copy() {
+               assert_eq!(calls[0].1, "PhotoCraft");
+               let d = lightcraft_codecs::decode(&std::fs::read(&calls[0].0).unwrap(), Default::default()).unwrap();
+               assert_eq!(d.bit_depth, 16, "16-bit by default");
+          -    // a portable copy: its path is what the host is given; the file follows the settings
+          -    h.app.ui.settings.photocraft_path = "/opt/pc/photocraft".into();
+          +    // A portable copy: its path is what the host is given; the file follows the settings.
+          +    let exe = dir.join("photocraft.exe");
+          +    h.app.ui.settings.photocraft_path = exe.to_string_lossy().into_owned();
+               h.app.ui.settings.photocraft_file.format = crate::state::EditFormat::Tiff;
+               h.app.ui.settings.photocraft_file.bit_depth = 8;
+          -    let r = h.request("engine.execute", json!({"command": "photo.editInPhotoCraft", "params": {"dir": dir.to_string_lossy()}}), T);
+          +    let portable_params = json!({"command": "photo.editInPhotoCraft", "params": {"dir": dir.to_string_lossy()}});
+          +    if cfg!(target_os = "windows") {
+          +        let before = h.app.session.catalog.len();
+          +        let r = h.request("engine.execute", portable_params.clone(), T);
+          +        assert_eq!(r["ok"], false, "an explicit missing editor must not open another app");
+          +        assert_eq!(h.app.session.catalog.len(), before, "an invalid editor path must not create another copy");
+          +        assert_eq!(opened.lock().unwrap().len(), 1);
+          +    }
+          +    std::fs::write(&exe, []).unwrap();
+          +    let r = h.request("engine.execute", portable_params, T);
+               assert_eq!(r["ok"], true, "{r}");
+               let last = opened.lock().unwrap().last().cloned().unwrap();
+          -    assert!(last.0.ends_with(".tif") && last.1 == "/opt/pc/photocraft", "{last:?}");
+          +    assert!(last.0.ends_with(".tif") && last.1 == exe.to_string_lossy(), "{last:?}");
+               assert!(crate::menus::ui_enabled(&h.app, "photo.editInPhotoCraft"));
+               let _ = std::fs::remove_dir_all(&dir);
+               h.settle(SETTLE);
+           }
+           
+          +#[test]
+          +fn portable_photocraft_location_accepts_quoted_paths_and_rejects_missing_files() {
+          +    use crate::menus::photocraft_executable;
+          +
+          +    let folder = std::env::temp_dir().join(format!("lc-portable editor-{}", std::process::id()));
+          +    let _ = std::fs::remove_dir_all(&folder);
+          +    std::fs::create_dir(&folder).unwrap();
+          +    let exe = folder.join("photocraft.exe");
+          +    let quoted = format!(" \"{}\" ", exe.display());
+          +    assert!(photocraft_executable(&quoted).is_err());
+          +    assert!(photocraft_executable(folder.to_str().unwrap()).is_err());
+          +    std::fs::write(&exe, []).unwrap();
+          +    assert_eq!(photocraft_executable(&quoted).unwrap(), exe.to_str().unwrap());
+          +    assert_eq!(photocraft_executable(folder.to_str().unwrap()).unwrap(), exe.to_str().unwrap());
+          +    assert!(photocraft_executable("photocraft.exe").is_err());
+          +    let _ = std::fs::remove_dir_all(&folder);
+          +}
+          +
+           /// Open Original in Other Editor: each selected photo's own file (a raw stays a raw) goes to the
+           /// configured editor, untouched and without a copy; demo photos and missing files say why.
+           #[test]
+          '@
+          $patchPath = Join-Path $env:RUNNER_TEMP 'lightcraft-editor.patch'
+          [IO.File]::WriteAllText($patchPath, $patch.Replace("`r`n", "`n") + "`n")
+          git apply --check $patchPath
+          git apply $patchPath
+
+      - name: Corregir la vista previa al restar con pincel
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $patch = @'
+          diff --git a/crates/ui-egui/src/panels/detail/masks.rs b/crates/ui-egui/src/panels/detail/masks.rs
+          index 4884356..30c9cf3 100644
+          --- a/crates/ui-egui/src/panels/detail/masks.rs
+          +++ b/crates/ui-egui/src/panels/detail/masks.rs
+          @@ -719,11 +719,8 @@ fn brush_tool(
+                       }
+                   }
+               }
+          -    // the overlay rule: a mask with settings shows its effect while painted (the stroke goes to the photo live),
+          -    // never tinted; the stroke is tinted only when the overlay will show it (O, or a mask without settings yet).
+          -    // With the all-masks overlay it follows the mask's visibility, and a colour overlay at opacity 0 tints nothing,
+          -    // so dodging and burning is judged on the photo (issue #2549). The tinted stroke has the committed stroke's dab
+          -    // spacing, feather and flow (issue #517); the render shows it once it's committed.
+          +    // Use the cheap screen tint only for additive strokes. For subtraction, erasure or
+          +    // inversion the rendered composite must show the change in coverage while painting.
+               use lightcraft_pipeline::MaskView;
+               let colored = matches!(MaskView::parse(&app.ui.mask_overlay_mode).unwrap_or_default(), MaskView::Color | MaskView::ColorOnBw);
+               // the all-masks overlay ([`view_overlay`]) shows only visible masks, and gives way to the
+          @@ -732,11 +729,22 @@ fn brush_tool(
+               let visible = mask.is_none_or(|m| m.visible);
+               let all = app.ui.mask_overlay_all && (visible || d.masks.iter().any(|m| m.visible && !m.components.is_empty()));
+               let red = if all { visible } else { mask.is_none_or(|m| overlay_shown(app, m)) } && !(colored && app.ui.mask_overlay_opacity <= 0.0);
+          -    if !red {
+          +    let erase = app.ui.brush_erase != ui.input(|i| i.modifiers.alt);
+          +    let needs_composite = mask.is_some_and(|m| {
+          +        // Match mask.brushStroke, which paints into the last brush component.
+          +        m.invert
+          +            || m.components
+          +                .iter()
+          +                .rposition(|c| matches!(c.shape, MaskShape::Brush { .. }))
+          +                .is_some_and(|i| m.components[i].invert || m.components[i..].iter().any(|c| c.op != lightcraft_develop::MaskOp::Add))
+          +    });
+          +    let started_live = matches!(app.gesture, Some(Gesture::Brush { live: Some(_), .. }));
+          +    let tint = red && !erase && !needs_composite && !started_live;
+          +    if !tint {
+                   live_stroke(app, ui);
+               }
+               if let Some(Gesture::Brush { points, pressure, live: None }) = &app.gesture
+          -        && red
+          +        && tint
+               {
+                   let screen: Vec<Pos2> = points.iter().map(|q| map.screen(*q)).collect();
+                   // opacity 0 only gets here in the image views, which ignore it: a fixed tint there
+          @@ -777,8 +785,7 @@ fn brush_tool(
+               }
+           }
+           
+          -/// A stroke on a mask with settings goes to the photo every moment while painting, so its effect
+          -/// shows live (one undo step for the whole stroke).
+          +/// Send the growing stroke to the renderer while painting, with one undo step for the whole stroke.
+           fn live_stroke(app: &mut LightcraftApp, ui: &egui::Ui) {
+               let now = ui.input(|i| i.time);
+               let Some(Gesture::Brush { points, pressure, live }) = &app.gesture else { return };
+          diff --git a/crates/ui-egui/src/tests/masking.rs b/crates/ui-egui/src/tests/masking.rs
+          index 0a93cff..191913b 100644
+          --- a/crates/ui-egui/src/tests/masking.rs
+          +++ b/crates/ui-egui/src/tests/masking.rs
+          @@ -109,6 +109,32 @@ fn subtract_brush_removes_sky_coverage_and_add_restores_it() {
+               h.settle(SETTLE);
+           }
+           
+          +#[test]
+          +fn subtract_brush_updates_compound_mask_before_release() {
+          +    let mut h = detail("panel.masking");
+          +    exec(&mut h, "mask.add", json!({"kind": "sky"}));
+          +    exec(&mut h, "mask.addComponent", json!({"kind": "linear", "op": "intersect", "start": [0.2, 0.5], "end": [0.8, 0.5]}));
+          +    exec(&mut h, "view.maskOverlay", json!({"show": true}));
+          +    let r = h.request("ui.set", json!({"brushSize": 0.15, "brushFeather": 0.0, "brushFlow": 100.0}), T);
+          +    assert_eq!(r["ok"], true, "{r}");
+          +    click(&mut h, "button:maskMinus:1");
+          +    click(&mut h, "maskComp:subtract:brush");
+          +
+          +    let covered = mask_coverage(&h, 0, 50, 50);
+          +    assert!(covered > 0.25);
+          +    pointer(&mut h, json!([{"kind": "down", "x": 0.48, "y": 0.5}, {"kind": "drag", "x": 0.5, "y": 0.5}, {"kind": "drag", "x": 0.52, "y": 0.5}]));
+          +    assert!(h.app.brush_live.is_none(), "subtraction must not paint a red dab");
+          +    assert!(h.app.session.interaction.is_some(), "the stroke is live before release");
+          +    assert!(mask_coverage(&h, 0, 50, 50) < 0.01, "coverage falls before release");
+          +    let during = mask_coverage(&h, 0, 50, 50);
+          +    pointer(&mut h, json!([{"kind": "up", "x": 0.52, "y": 0.5}]));
+          +    assert_eq!(mask_coverage(&h, 0, 50, 50), during, "release keeps the previewed coverage");
+          +    assert!(h.app.session.interaction.is_none());
+          +    exec(&mut h, "edit.undo", json!({}));
+          +    assert_eq!(mask_coverage(&h, 0, 50, 50), covered, "one undo restores coverage");
+          +    h.settle(SETTLE);
+          +}
+          +
+           #[test]
+           fn new_brush_starts_a_separate_mask_in_paint_mode() {
+               let mut h = detail("panel.masking");
+          '@
+          $patchPath = Join-Path $env:RUNNER_TEMP 'lightcraft-mask-subtraction.patch'
+          [IO.File]::WriteAllText($patchPath, $patch.Replace("`r`n", "`n") + "`n")
+          git apply --check $patchPath
+          git apply $patchPath
+
+      - name: Compilar LightCraft para Windows
+        shell: pwsh
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+          LIGHTCRAFT_REQUIRE_WINRES: '1'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup target add x86_64-pc-windows-msvc
+          cargo build --release --locked -p lightcraft --target x86_64-pc-windows-msvc --features heif
+          New-Item -ItemType Directory -Path portable | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/lightcraft.exe portable/
+          Copy-Item LICENSE-MIT,LICENSE-APACHE,NOTICE,assets/ATTRIBUTION.md,assets/fonts/OFL-Inter.txt portable/
+          New-Item -ItemType File -Path portable/portable.txt | Out-Null
+
+      - name: Guardar la descarga
+        uses: actions/upload-artifact@v4
+        with:
+          name: LightCraft-Resta-Mascaras-Windows-x64
+          path: portable/
+          if-no-files-found: error
