@@ -1,0 +1,1668 @@
+name: PhotoCraft y LightCraft - Enfoque IA y revelado integrado v6
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/PhotoCraft-LightCraft-Integracion-IA-v6.yml
+
+permissions:
+  contents: read
+
+jobs:
+  photocraft:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - name: Obtener el codigo base de PhotoCraft
+        uses: actions/checkout@v4
+        with:
+          repository: storytold/photocraft
+          ref: 9a84038d7bf8d1b3f68629c93382a65376047bf2
+          persist-credentials: false
+
+      - name: Incorporar las mascaras y la reduccion de ruido
+        shell: pwsh
+        run: |
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          6A4jLhQoURtJtqptDo5UkxE1qRmsJfRRe0mLKWYDO5dQRM8U3R8d4ROGTXpAZFCWmxc01ZBZBFUQ7Eua913BPjJdoKWtvyTqOFKc
+          QV1puk5CKeuBZurH3ipPMndFYSoKfZC+aqwBZT+DIX82fdeZdP/LJ1vlTDWZS7Eykrng6TItOPkYepwi6d++CLplqKyiNnx9FaTF
+          Q+EfpascIT4Lc1KqqD5iGabtSa5mpOfWvSc13lca6yuBJu8pqP9n7WUhZWOWdynLKXw11HS1w2Z0HKzO+L1Mr0KZmo05FKy12Ny2
+          6aEgAJJ7ArDhMLkaj6ew/WjfhXKrnK8kDpqTVS50eBdReoWeoJ1LUaeo6dEGWsY2t5mDMx9vZAxVhCkQnzh/cmdxtIzQo2fHGBEw
+          8VA8BQweHrZp4vXLkea+l/ROycdAOmg/71BC+HYnrG/U+M52e465WFfa0Mhg1rYx8sYN6o9rwvdZRUMiU2ceRxjCAptx/66zxRX6
+          c1nLiNAsFfvSq6WFGZm1+bZcL6J2Vjtm1S030tVplFoEziUha9aWeRiq0pkA5hZ4NFyCtuuHDkkI+qDRqKYaiH7UIKjE9XtGV4eq
+          r+sk1+FYKsAwR8ieJcHBCwNJsxXZaEIKVmQToEci2E45hNs2KWCnbEq0Kgiu7icNpmRQBOVfVAl0eh30xtLjqK+NWwZNNZZXCVqG
+          lcJv1sQdDeI7FRh3hEpK6SmmTZ5a99BPsjBUol0rwMJjGbGV5VOjEBO1hmSoNQqVUIVnfsu6NkCPf0mZm6RwpUoRHyy7O4azhYz0
+          tBHpGuQrVO5nKG65uEqKiTbWQaQS3Uo6zRClOG4qD9PZ/Il1DWCcXuc03ycG4pU4XPMswzIQ/+DTDX/zonmCGYj9fBpF3tTPOdsp
+          IR9uZs/u0qba1sypIMn8IYNkDGsadkf2PmMxVeUCUwjVCZlxIJgXqP6YT6b5KNwUYYJcsb56eHALe190rj153JI/U4x403QI80jY
+          HFIDgK7FEzGRpKkB1vTg3w3RuFSeYQ2kUe+TwfJ6I7hiAjuNZlbybn2BkF2DZCnhFBt3laVzoBA5KjRHGBCRhSDdoffJYLQHqikb
+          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
+          CMTsbtWhAt79fw5cm7HBqQAA
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $path = Join-Path $env:RUNNER_TEMP 'photocraft-luminosity.patch'
+          $patch = $patch.Replace("`r`n", "`n")
+          [System.IO.File]::WriteAllText($path, $patch + "`n", [System.Text.UTF8Encoding]::new($false))
+          git apply --check $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git apply $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Incorporar el panel de edicion rapida
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $patchPath = Join-Path $env:RUNNER_TEMP 'photocraft-quick-edit.patch'
+          [IO.File]::WriteAllText($patchPath, $patch.Replace("`r`n", "`n") + "`n")
+          git apply --check $patchPath
+          git apply $patchPath
+
+      - name: Enviar una capa a LightCraft y recibir el resultado
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $patchPath = Join-Path $env:RUNNER_TEMP 'photocraft-exchange.patch'
+          [IO.File]::WriteAllText($patchPath, $patch.Replace("`r`n", "`n") + "`n")
+          git apply --check $patchPath
+          git apply $patchPath
+
+      - name: Incorporar Contraste por tonos en PhotoCraft
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $patchPath = Join-Path $env:RUNNER_TEMP 'photocraft-tonal-contrast.patch'
+          [IO.File]::WriteAllText($patchPath, $patch.Replace("`r`n", "`n") + "`n")
+          git apply --check $patchPath
+          git apply $patchPath
+
+      - name: Incorporar cuatro filtros fotograficos adicionales
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          o7hhYj4AAA==
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $patchPath = Join-Path $env:RUNNER_TEMP 'photocraft-texture-detail.patch'
+          [IO.File]::WriteAllText($patchPath, $patch.Replace("`r`n", "`n") + "`n")
+          git apply --check $patchPath
+          git apply $patchPath
+
+      - name: Enviar la imagen visible a LightCraft
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $patchPath = Join-Path $env:RUNNER_TEMP 'photocraft-visible-exchange.patch'
+          [IO.File]::WriteAllText($patchPath, $patch.Replace("`r`n", "`n") + "`n")
+          git apply --check $patchPath
+          git apply $patchPath
+
+      - name: Anadir el cuentagotas de Tono y Saturacion
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $patchPath = Join-Path $env:RUNNER_TEMP 'photocraft-hue-picker.patch'
+          [IO.File]::WriteAllText($patchPath, $patch.Replace("`r`n", "`n") + "`n")
+          git apply --check $patchPath
+          git apply $patchPath
+
+      - name: Combinar seleccion local y mascara de luminosidad
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          VwhtrtHZYTMtOm+5PWzGxFfU+B85QV5U1ysAAA==
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $patchPath = Join-Path $env:RUNNER_TEMP 'photocraft-local-luminosity-mask.patch'
+          [IO.File]::WriteAllText($patchPath, $patch.Replace("`r`n", "`n") + "`n")
+          git apply --check $patchPath
+          git apply $patchPath
+
+      - name: Corregir el cambio de foco de los paneles flotantes
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $base = '4ed3d95b0f244b2b10d5f167183658f38f73594d'
+          $framework = Join-Path $env:RUNNER_TEMP 'craft-libs-paneles'
+          git init $framework
+          git -C $framework fetch --depth=1 https://github.com/storytold/craft-libs $base
+          git -C $framework checkout --detach FETCH_HEAD
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $patchPath = Join-Path $env:RUNNER_TEMP 'paneles.patch'
+          [IO.File]::WriteAllText($patchPath, $patch.Replace("`r`n", "`n") + "`n")
+          git -C $framework apply --check $patchPath
+          git -C $framework apply $patchPath
+          git -C $framework add -u
+          $tree = (git -C $framework write-tree).Trim()
+          $revision = (git -C $framework -c user.name='Local build' -c user.email='local-build@example.invalid' commit-tree $tree -m 'Keep panel popups through an OS focus transfer').Trim()
+          git -C $framework update-ref refs/heads/patched-windows $revision
+          if ($revision -notmatch '^[0-9a-f]{40}$' -or $revision -eq $base) { throw 'No se pudo crear la revisión local.' }
+          $manifestFiles = @(git ls-files -- '*.toml' 'Cargo.lock')
+          foreach ($file in $manifestFiles) {
+            $path = (Resolve-Path -LiteralPath $file).Path
+            $before = [IO.File]::ReadAllText($path)
+            if ($before.Contains($base)) {
+              [IO.File]::WriteAllText($path, $before.Replace($base, $revision))
+            }
+          }
+          $localUrl = [Uri]::new((Resolve-Path -LiteralPath $framework).Path).AbsoluteUri
+          git config --global "url.$localUrl.insteadOf" 'https://github.com/storytold/craft-libs'
+
+      - name: Mostrar los perfiles ICC instalados en el selector de monitor
+        shell: pwsh
+        run: |
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          H4sIAAAAAAACA52UXW/aMBSG7/kVp7lAicgHIAYsG1UnJlWVpnVqd1dVkeMcwGqIM9tdG43999nEgbVCgpCbxPZ5jt8cn9cZWywg
+          CJZMAYmoIApl9MwCXD6zSAoaZYzkfCmjBcsViqQeRoK/yFBISFsjHVZk+ApZRob9dBKGE5KmUzqCQb8/Ho06QRCcoaPT6/XO0XJ1
+          BcHww8QfQ8+8JqAnFgWwQiqS55glNebSdRZDVyrhwxNW9acHwSXclorx4vOicLs3DfRDcI3hdj3lvAPN4zqYMRVSnnNxj0qxYikd
+          H5wXLp70990ydTyYXcKfPWKee75Gd8M2wGo0kSWhCLMZzLeZzCiONQ3dLqyJoiuUF64OzomUPlg5czOK469MljmpYPNufp/K8/bb
+          /+30jolf84IpLmy2+gdaKbZCzepBqZ5/cgXn6+qpjQIT3yL9tSBVm/Qm/v/0iUG/8wL9TnaW63SUamu7hrG+w+F0OMVxGNKPk4wO
+          h2f6bpe1pfF2nHHeoD8wzjOvxnm2mrb2iS18XV6Z5EyqZG/Osm4XmfBFolbI7DG4XuMg3UYoVIK/LtySqJV03zaKDw/OUhC9Z8go
+          dR69T0ewrUMNZZv+RKzuG7tbtYN6h6H3hjqy344rec5oVf9ZyGSC61JVuhbaYjaCFQoL9Wb1gHZzN8bxvsp0xZku/inW86G747yH
+          /mM40AHXd1/mt9/Cm/nchJsjxAzSCjKUVLDt/ek0MqIIfq4Q7MGC7SF952IJhtQbAf5GsaX1iBi6CQ//ASPmfdjLBgAA
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $path = Join-Path $env:RUNNER_TEMP 'photocraft-monitor-icc.patch'
+          [IO.File]::WriteAllText($path, $patch.Replace("`r`n", "`n") + "`n", [Text.UTF8Encoding]::new($false))
+          git apply --check $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git apply $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Integrar revelado RAW y enfoque multiescala V4
+        shell: pwsh
+        run: |
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $path = Join-Path $env:RUNNER_TEMP 'pc-v3.patch'
+          [IO.File]::WriteAllText($path, $patch.Replace("`r`n", "`n") + "`n", [Text.UTF8Encoding]::new($false))
+          git apply --check $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git apply $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Canal personalizado y confirmacion de recepcion V4
+        shell: pwsh
+        run: |
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $path = Join-Path $env:RUNNER_TEMP 'pc-v4-receipt.patch'
+          [IO.File]::WriteAllText($path, $patch.Replace("`r`n", "`n") + "`n", [Text.UTF8Encoding]::new($false))
+          git apply --check $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git apply $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: V5 - Proteger texturas delicadas y corregir flujo y controles
+        shell: pwsh
+        run: |
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          zQ2txScAAA==
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $path = Join-Path $env:RUNNER_TEMP 'pc-v5.patch'
+          [IO.File]::WriteAllText($path, $patch.Replace("`r`n", "`n") + "`n", [Text.UTF8Encoding]::new($false))
+          git apply --check $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git apply $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Aplicar cambios V6
+        shell: bash
+        run: |
+          git apply --whitespace=nowarn - <<'CRAFT_PATCH'
+          diff --git a/crates/algo/src/segment/subject.rs b/crates/algo/src/segment/subject.rs
+          index 8db2f15..7b88c93 100644
+          --- a/crates/algo/src/segment/subject.rs
+          +++ b/crates/algo/src/segment/subject.rs
+          @@ -45,7 +45,7 @@ use super::slic::{rgb_to_lab, slic_lab};
+           use super::{Region, Sampler};
+           
+           /// Working-resolution budget (pixels).
+          -pub const WORK_PX: usize = 110_000;
+          +pub const WORK_PX: usize = 220_000;
+           const SIGMA_CLR: f32 = 10.0;
+           const SIGMA_SPA: f32 = 0.25;
+           
+          diff --git a/crates/engine-core/src/cmd/ai_denoise_cmds.rs b/crates/engine-core/src/cmd/ai_denoise_cmds.rs
+          index 5fcd5dd..b61d1e2 100644
+          --- a/crates/engine-core/src/cmd/ai_denoise_cmds.rs
+          +++ b/crates/engine-core/src/cmd/ai_denoise_cmds.rs
+          @@ -287,7 +287,8 @@ fn enhance_edges(original: &[u8], filtered: &[u8], width: usize, height: usize,
+                       let model = gray(filtered,x,y)-center;
+                       let support = (texture * 2.0).min(strength) as i32;
+                       let model = model.clamp(-support,support);
+          -            let gain = f64::from(detail_gain)/100.0;
+          +            let detail_level = f64::from(detail_gain) / 100.0;
+          +            let gain = detail_level * (1.0 + 1.5 * detail_level * detail_level);
+                       let detail = (f64::from(band1)*4.5 + f64::from(band2)*3.2)*gain;
+                       let cap = 5000 + (100-halo)*140;
+                       let shift = ((f64::from(model)*0.65+detail)*gate).round() as i32;
+          diff --git a/crates/engine-core/src/cmd/smartselect_cmds.rs b/crates/engine-core/src/cmd/smartselect_cmds.rs
+          index 37bea74..b47a3af 100644
+          --- a/crates/engine-core/src/cmd/smartselect_cmds.rs
+          +++ b/crates/engine-core/src/cmd/smartselect_cmds.rs
+          @@ -667,8 +667,8 @@ impl SubjectCache {
+           }
+           
+           fn select_subject(s: &mut Session, p: &Value) -> Result<Value> {
+          -    // The selected layer's pixels; the composite only when no pixel layer is selected.
+          -    let all_layers = b(p, "sampleAllLayers", false);
+          +    // Subject detection should see the photograph as displayed by default.
+          +    let all_layers = b(p, "sampleAllLayers", true);
+               let d = s.active().ok_or(EngineError::NoDocument)?;
+               // What `with_doc_sampler` samples: the active layer's pixels, else the composite.
+               let target = d.active_layer.filter(|id| !all_layers && d.doc.layer(*id).and_then(Layer::surface).is_some());
+          diff --git a/crates/ui-egui/src/lightcraft_exchange.rs b/crates/ui-egui/src/lightcraft_exchange.rs
+          index 03281e2..3a47fef 100644
+          --- a/crates/ui-egui/src/lightcraft_exchange.rs
+          +++ b/crates/ui-egui/src/lightcraft_exchange.rs
+          @@ -9,6 +9,7 @@ use photocraft_doc::{Document, Layer, LayerContent};
+           use serde_json::{Value, json};
+           
+           use crate::PhotocraftApp;
+          +use photocraft_engine::color_cmds::{ColorExt, convert_document, profile_from_bytes};
+           
+           pub(crate) struct Exchange {
+               directory: tempfile::TempDir,
+          @@ -31,7 +32,7 @@ pub(crate) fn begin(app: &mut PhotocraftApp) -> Result<Value, String> {
+                   return Err("Put the portable LightCraft executable alongside PhotoCraft".into());
+               }
+               let doc = &app.session.active().ok_or("no document")?.doc;
+          -    let tif = export_visible(doc)?;
+          +    let tif = export_visible(doc, doc.icc_profile.clone().unwrap_or_else(|| app.session.color().working(doc.mode).to_bytes()))?;
+               let directory = tempfile::Builder::new().prefix("craft-layer-").tempdir().map_err(|e| e.to_string())?;
+               let input = directory.path().join("input.tif");
+               std::fs::write(&input, tif).map_err(|e| e.to_string())?;
+          @@ -84,7 +85,7 @@ pub(crate) fn begin_raw(app: &mut PhotocraftApp, path: &Path) -> Result<(), Stri
+               Ok(())
+           }
+           
+          -fn export_visible(doc: &Document) -> Result<Vec<u8>, String> {
+          +fn export_visible(doc: &Document, profile: Arc<Vec<u8>>) -> Result<Vec<u8>, String> {
+               if doc.mode != photocraft_color::ColorMode::Rgb
+                   || !matches!(doc.depth, photocraft_color::SampleType::U8 | photocraft_color::SampleType::U16)
+               {
+          @@ -102,7 +103,7 @@ fn export_visible(doc: &Document) -> Result<Vec<u8>, String> {
+               }
+           
+               let mut image = Document::new("PhotoCraft visible image", doc.size, doc.mode, doc.depth);
+          -    image.icc_profile = doc.icc_profile.clone();
+          +    image.icc_profile = Some(profile);
+               image.resolution_dpi = doc.resolution_dpi;
+               image.layers.push(Layer::new("Visible image", LayerContent::Raster(surface)));
+               let options = photocraft_io::ExportOptions { tiff_transparency: Some(false), ..Default::default() };
+          @@ -125,7 +126,7 @@ fn complete(app: &mut PhotocraftApp, edit: &Exchange) -> Result<(), String> {
+                   return Ok(());
+               }
+               let bytes = read_bounded(&dir.join("result.tif"), 512 << 20)?;
+          -    let result = photocraft_io::import("LightCraft.tif", &bytes).map_err(|e| e.to_string())?.document;
+          +    let mut result = photocraft_io::import("LightCraft.tif", &bytes).map_err(|e| e.to_string())?.document;
+               if let Some(name) = &edit.raw_name {
+                   if result.depth != photocraft_color::SampleType::U16 || result.icc_profile.is_none() {
+                       return Err("LightCraft must return a 16-bit TIFF with an embedded ICC profile".into());
+          @@ -152,6 +153,17 @@ fn complete(app: &mut PhotocraftApp, edit: &Exchange) -> Result<(), String> {
+               if result.depth != photocraft_color::SampleType::U16 || result.icc_profile.is_none() {
+                   return Err("LightCraft must return a tagged 16-bit TIFF".into());
+               }
+          +    let target = match source.doc.icc_profile.as_ref() {
+          +        Some(icc) => profile_from_bytes(icc).map_err(|e| e.to_string())?,
+          +        None => app.session.color().working(source.doc.mode),
+          +    };
+          +    let returned = profile_from_bytes(result.icc_profile.as_ref().ok_or("Missing return profile")?).map_err(|e| e.to_string())?;
+          +    let bytes = if returned.same_colors(&target) { bytes } else {
+          +        let settings = &app.session.color().settings;
+          +        convert_document(&mut result, &target, settings.intent(), settings.bpc).map_err(|e| e.to_string())?;
+          +        let options = photocraft_io::ExportOptions { tiff_transparency: Some(false), ..Default::default() };
+          +        photocraft_io::export(&result, "LightCraft.tif", &options).map_err(|e| e.to_string())?.bytes
+          +    };
+               // Place the composite above all adjustments, so those adjustments are not applied twice.
+               photocraft_engine::file_cmds::place_bytes(
+                   &mut app.session,
+          @@ -241,7 +253,7 @@ mod tests {
+                   doc.layers.push(Layer::new("Original", LayerContent::Raster(base)));
+                   doc.layers.push(Layer::new("Invert", LayerContent::Adjustment(Adjustment::Invert)));
+           
+          -        let bytes = export_visible(&doc).unwrap();
+          +        let bytes = export_visible(&doc, photocraft_engine::color_cmds::working_profile(doc.mode).to_bytes()).unwrap();
+                   let exported = photocraft_io::import("input.tif", &bytes).unwrap().document;
+                   let mut pixel = [[0.0; 4]];
+                   exported.layers[0].surface().unwrap().read_rgba_into(exported.bounds(), &mut pixel);
+          CRAFT_PATCH
+
+      - name: Pruebas de conservacion de detalle
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked --manifest-path crates/engine-core/Cargo.toml preservation_tests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked -p photocraft-ui-egui --lib exchange_tiff_contains_the_visible_adjustments
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compilar y preparar la version portatil
+        shell: pwsh
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+          PHOTOCRAFT_REQUIRE_WINRES: '1'
+          PHOTOCRAFT_CUSTOM_BUILD: 'V5'
+          CARGO_NET_GIT_FETCH_WITH_CLI: 'true'
+        run: |
+          rustup target add x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked -p photocraft --target x86_64-pc-windows-msvc --features heif
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path portable | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/photocraft.exe portable/
+          Copy-Item packaging/windows/portable.txt,LICENSE-MIT,LICENSE-APACHE,NOTICE,ATTRIBUTION.md portable/
+          $chain = @'
+          {"version":"0.26.1","content":{"nodes":[{"data":{"schemaId":"chainner:image:load","inputData":{},"id":"839819a5-16e7-41c3-9229-a40697c090df"},"id":"839819a5-16e7-41c3-9229-a40697c090df","position":{"x":-42.42195096343619,"y":179.63467389457028},"type":"regularNode","selected":false,"height":436,"width":240},{"data":{"schemaId":"chainner:pytorch:load_model","inputData":{},"id":"5b3f92ef-23d8-46ce-84ee-d38ffb57b45b"},"id":"5b3f92ef-23d8-46ce-84ee-d38ffb57b45b","position":{"x":206.39005638167333,"y":583.5934693280625},"type":"regularNode","selected":false,"height":252,"width":240},{"data":{"schemaId":"chainner:pytorch:upscale_image","inputData":{"2":0,"3":0,"4":0,"5":4,"6":256,"7":0},"id":"26967983-7aff-447a-8661-a693d28a97f3"},"id":"26967983-7aff-447a-8661-a693d28a97f3","position":{"x":318.55661166460936,"y":166.64314006974874},"type":"regularNode","selected":false,"height":284,"width":240},{"data":{"schemaId":"chainner:image:save","inputData":{"4":"png","5":95,"6":"BC1_UNORM_SRGB","7":0,"8":0,"9":0,"10":0,"11":2167057,"12":0,"13":0,"14":0,"15":"u16","16":"u16","17":"4:2:0","18":1,"1000":0},"inputHeight":{"2":80,"3":80},"nodeWidth":214,"id":"2c3328a2-b11b-4ff8-8172-295a6790784e"},"id":"2c3328a2-b11b-4ff8-8172-295a6790784e","position":{"x":901.3050889147879,"y":387.10253495763715},"type":"regularNode","selected":false,"height":468,"width":240}],"edges":[{"id":"scunet-output-to-save","sourceHandle":"26967983-7aff-447a-8661-a693d28a97f3-0","targetHandle":"2c3328a2-b11b-4ff8-8172-295a6790784e-0","source":"26967983-7aff-447a-8661-a693d28a97f3","target":"2c3328a2-b11b-4ff8-8172-295a6790784e","type":"main","animated":false,"data":{}},{"id":"533706a5-974f-4754-b5eb-437fc52186a1","sourceHandle":"5b3f92ef-23d8-46ce-84ee-d38ffb57b45b-0","targetHandle":"26967983-7aff-447a-8661-a693d28a97f3-0","source":"5b3f92ef-23d8-46ce-84ee-d38ffb57b45b","target":"26967983-7aff-447a-8661-a693d28a97f3","type":"main","animated":false,"data":{}},{"id":"d8ee85d8-f80d-45fc-9adf-678ab3f95fe1","sourceHandle":"839819a5-16e7-41c3-9229-a40697c090df-0","targetHandle":"26967983-7aff-447a-8661-a693d28a97f3-1","source":"839819a5-16e7-41c3-9229-a40697c090df","target":"26967983-7aff-447a-8661-a693d28a97f3","type":"main","animated":false,"data":{}}],"viewport":{"x":288.290163420004,"y":181.44137496838903,"zoom":0.934162624929854}},"timestamp":"2026-11-30T13:45:33.889Z","checksum":"01d48bd944bc677a4cad79801d2af386","migration":45}
+          '@
+          $config = @'
+          {
+            "chain": "photocraft-scunet.chn",
+            "imageInput": "#839819a5-16e7-41c3-9229-a40697c090df:0",
+            "modelInput": "#5b3f92ef-23d8-46ce-84ee-d38ffb57b45b:0",
+            "outputDirectory": "#2c3328a2-b11b-4ff8-8172-295a6790784e:1",
+            "outputName": "#2c3328a2-b11b-4ff8-8172-295a6790784e:3"
+          }
+          '@
+          $utf8 = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText((Join-Path $PWD 'portable/photocraft-scunet.chn'), $chain, $utf8)
+          [System.IO.File]::WriteAllText((Join-Path $PWD 'portable/photocraft-ai-denoise.json'), $config, $utf8)
+          Copy-Item portable/photocraft-ai-denoise.json portable/photocraft-ai-sharpen.json
+          if (!(Test-Path 'portable/photocraft.exe')) { throw 'Falta photocraft.exe' }
+
+      - name: Guardar la descarga
+        uses: actions/upload-artifact@v4
+        with:
+          name: PhotoCraft-Ida-y-Vuelta-bin
+          path: portable/
+          if-no-files-found: error
+
+  lightcraft:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - name: Obtener el codigo base de LightCraft
+        uses: actions/checkout@v4
+        with:
+          repository: storytold/lightcraft
+          ref: c1f2cf664a54e6cf464e6eb5f0a7d19f84b1939f
+          persist-credentials: false
+
+      - name: Incorporar el selector de PhotoCraft
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $patchPath = Join-Path $env:RUNNER_TEMP 'lightcraft-editor.patch'
+          [IO.File]::WriteAllText($patchPath, $patch.Replace("`r`n", "`n") + "`n")
+          git apply --check $patchPath
+          git apply $patchPath
+
+      - name: Corregir la vista previa al restar con pincel
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $patchPath = Join-Path $env:RUNNER_TEMP 'lightcraft-mask-subtraction.patch'
+          [IO.File]::WriteAllText($patchPath, $patch.Replace("`r`n", "`n") + "`n")
+          git apply --check $patchPath
+          git apply $patchPath
+
+      - name: Conectar el detector IA con las mascaras de sujeto
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $patchPath = Join-Path $env:RUNNER_TEMP 'lightcraft-subject-ai.patch'
+          [IO.File]::WriteAllText($patchPath, $patch.Replace("`r`n", "`n") + "`n")
+          git apply --check $patchPath
+          git apply $patchPath
+
+      - name: Devolver el revelado a PhotoCraft
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $patchPath = Join-Path $env:RUNNER_TEMP 'lightcraft-exchange.patch'
+          [IO.File]::WriteAllText($patchPath, $patch.Replace("`r`n", "`n") + "`n")
+          git apply --check $patchPath
+          git apply $patchPath
+
+      - name: Integrar retorno RAW y cierre de LightCraft V4
+        shell: pwsh
+        run: |
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $path = Join-Path $env:RUNNER_TEMP 'lc-v3.patch'
+          [IO.File]::WriteAllText($path, $patch.Replace("`r`n", "`n") + "`n", [Text.UTF8Encoding]::new($false))
+          git apply --check $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git apply $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Esperar confirmacion de PhotoCraft antes de cerrar V4
+        shell: pwsh
+        run: |
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $path = Join-Path $env:RUNNER_TEMP 'lc-v4-receipt.patch'
+          [IO.File]::WriteAllText($path, $patch.Replace("`r`n", "`n") + "`n", [Text.UTF8Encoding]::new($false))
+          git apply --check $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git apply $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: V5 - Separar revelado RAW y modo filtro neutro
+        shell: pwsh
+        run: |
+          # Gzip/base64 encodes the exact source patch to keep the workflow small.
+          $encoded = @'
+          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
+          i5InHTH/AG0SkiD6DwAA
+          '@
+          $stream = [IO.MemoryStream]::new([Convert]::FromBase64String($encoded))
+          $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+          $reader = [IO.StreamReader]::new($gzip, [Text.Encoding]::UTF8)
+          $patch = $reader.ReadToEnd()
+          $reader.Dispose()
+          $stream.Dispose()
+          $path = Join-Path $env:RUNNER_TEMP 'lc-v5.patch'
+          [IO.File]::WriteAllText($path, $patch.Replace("`r`n", "`n") + "`n", [Text.UTF8Encoding]::new($false))
+          git apply --check $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git apply $path
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Aplicar cambios V6
+        shell: bash
+        run: |
+          git apply --whitespace=nowarn - <<'CRAFT_PATCH'
+          diff --git a/apps/lightcraft/src/main.rs b/apps/lightcraft/src/main.rs
+          index c0bcadb..69205da 100644
+          --- a/apps/lightcraft/src/main.rs
+          +++ b/apps/lightcraft/src/main.rs
+          @@ -503,6 +503,10 @@ fn main() -> eframe::Result {
+               // used; --library and LIGHTCRAFT_LIBRARY still win
+               let env_library: Option<std::path::PathBuf> = std::env::var_os("LIGHTCRAFT_LIBRARY").filter(|p| !p.is_empty()).map(Into::into);
+               let (library_dir, opened_by_argument) = launch_library_choice(library_dir, env_library.as_ref(), launch_library);
+          +    // A file sent by Explorer has a persistent local catalog of its own.
+          +    let library_dir = if !in_memory && !files.is_empty() && library_dir.is_none() && env_library.is_none() {
+          +        lightcraft_engine::library::default_dir().and_then(|p| p.parent().map(|dir| dir.join("LightCraft External Photos")))
+          +    } else { library_dir };
+               let (prefs, prefs_warning, keep_prefs_file) = load_prefs(in_memory);
+               // the saved language from the start, so a failed start is reported in it too
+               if let Some(ui) = &prefs {
+          diff --git a/crates/ui-egui/src/filter_exchange.rs b/crates/ui-egui/src/filter_exchange.rs
+          index 62f3b77..fe875a0 100644
+          --- a/crates/ui-egui/src/filter_exchange.rs
+          +++ b/crates/ui-egui/src/filter_exchange.rs
+          @@ -11,6 +11,7 @@ pub struct Exchange {
+               restore_pending: bool,
+               raw_mode: bool,
+               neutral_pending: bool,
+          +    baseline: Option<std::sync::Arc<lightcraft_develop::DevelopSettings>>,
+               submitted: bool,
+               rejection: Option<String>,
+           }
+          @@ -30,7 +31,7 @@ impl Exchange {
+                   if !std::fs::symlink_metadata(&source).ok()?.file_type().is_file() || Path::new(&files[0]).canonicalize().ok()? != source {
+                       return None;
+                   }
+          -        Some(Self { submitted: false, rejection: None, restore_pending: raw_mode && directory.join("previous.json").is_file(), raw_mode, neutral_pending: !raw_mode, directory, source })
+          +        Some(Self { baseline: None, submitted: false, rejection: None, restore_pending: raw_mode && directory.join("previous.json").is_file(), raw_mode, neutral_pending: !raw_mode, directory, source })
+               }
+           }
+           
+          @@ -47,7 +48,13 @@ pub(crate) fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+               if let Some(id) = neutral {
+                   let settings = lightcraft_develop::DevelopSettings::default();
+                   match app.session.set_develop(id, settings, "Neutral PhotoCraft filter input") {
+          -            Ok(()) => { if let Some(exchange) = app.filter_exchange.as_mut() { exchange.neutral_pending = false; } },
+          +            Ok(()) => {
+          +                let baseline = app.session.develop_of(id);
+          +                if let Some(exchange) = app.filter_exchange.as_mut() {
+          +                    exchange.neutral_pending = baseline.is_none();
+          +                    exchange.baseline = baseline;
+          +                }
+          +            },
+                       Err(error) => app.toast_error(&ctx, error.to_string()),
+                   }
+               }
+          @@ -122,7 +129,7 @@ fn apply(app: &mut LightcraftApp) -> Result<(), String> {
+               let result = directory.join("result.tif");
+               let completed = directory.join("result.json");
+               let settings = app.session.develop_of(id).ok_or("the photo is unavailable")?;
+          -    let unchanged = !exchange.raw_mode && *settings == lightcraft_develop::DevelopSettings::default();
+          +    let unchanged = !exchange.raw_mode && exchange.baseline.as_deref() == Some(settings.as_ref());
+               let manifest = serde_json::to_vec(&json!({"version": 1, "develop": &*settings, "unchanged": unchanged})).map_err(|e| e.to_string())?;
+               if completed.exists() {
+                   return Err("this result was already sent to PhotoCraft".into());
+          CRAFT_PATCH
+
+      - name: Compilar LightCraft para Windows
+        shell: pwsh
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+          LIGHTCRAFT_REQUIRE_WINRES: '1'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup target add x86_64-pc-windows-msvc
+          cargo build --release --locked -p lightcraft --target x86_64-pc-windows-msvc --features heif
+          New-Item -ItemType Directory -Path portable | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/lightcraft.exe portable/
+          Copy-Item LICENSE-MIT,LICENSE-APACHE,NOTICE,assets/ATTRIBUTION.md,assets/fonts/OFL-Inter.txt portable/
+          New-Item -ItemType File -Path portable/portable.txt | Out-Null
+
+      - name: Guardar la descarga
+        uses: actions/upload-artifact@v4
+        with:
+          name: LightCraft-Ida-y-Vuelta-bin
+          path: portable/
+          if-no-files-found: error
+
+  bundle:
+    needs: [photocraft, lightcraft]
+    runs-on: windows-2025
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PhotoCraft-Ida-y-Vuelta-bin
+          path: portable
+      - uses: actions/download-artifact@v4
+        with:
+          name: LightCraft-Ida-y-Vuelta-bin
+          path: lightcraft-files
+      - name: Reunir los dos programas
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Move-Item lightcraft-files/lightcraft.exe portable/
+          Move-Item lightcraft-files portable/LightCraft-licenses
+          # Stable Windows user data, not a new settings directory on every extraction.
+          Remove-Item portable/portable.txt -ErrorAction Stop
+          @'
+          V5: preferencias en %APPDATA%\Photocraft y %APPDATA%\LightCraft.
+          No copiar portable.txt de versiones anteriores.
+          Configurar una vez el perfil del monitor en cada aplicacion.
+          LightCraft y PhotoCraft deben quedar en la misma carpeta.
+          RAW: abrir uno por vez; para volver al revelador interno desmarcar Open RAW in LightCraft en RAW Defaults.
+          El retorno desde Filtros usa la imagen visible compuesta y ajustes neutros; sin cambios no crea capa.
+          Los ajustes RAW se guardan por ruta en %APPDATA%\Photocraft\LightCraftRecipes.
+          Los modelos de IA y chaiNNer siguen siendo necesarios como en V2.
+          Enfoque V5: conserva microcontraste y protege superficies de baja textura.
+          Para la prueba del abejaruco: Manual Amount 75, Fine detail 85, Noise protection 65, Halo protection 70.
+          La compilacion mantiene las bases fijadas de V3 y bloquea la instalacion automatica oficial.
+          Help > Check for Updates abre las notas oficiales sin instalar la actualizacion.
+          En menus Filter, los campos IA son numericos; Quick Edit ofrece campos y deslizadores.
+          No instalar una version oficial encima de esta carpeta.
+          '@ | Set-Content portable/LEEME-V5.txt -Encoding UTF8
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhotoCraft-LightCraft-Integracion-IA-v6-x64
+          path: portable/
+          if-no-files-found: error
