@@ -12,7 +12,7 @@ permissions:
 jobs:
   photocraft:
     runs-on: windows-2025
-    timeout-minutes: 120
+    timeout-minutes: 240
     steps:
       - name: Obtener el codigo base de PhotoCraft
         uses: actions/checkout@v4
